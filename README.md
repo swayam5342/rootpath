@@ -1,7 +1,7 @@
 # rootpath
 
-Maps how a low-privileged Linux user could reach root, as a graph of chained steps.
-It only reads the host and never exploits or changes anything.
+Maps how a low-privileged Linux user could reach root, or an AWS identity reach admin, as a graph
+of chained steps. It only reads and never exploits or changes anything.
 
 Only run it on systems you own or have written permission to test.
 
@@ -41,6 +41,26 @@ demo hosts, where anyone on web-01 can read a key that opens `deploy` on db-01:
 ./rootpath analyze -from web-01/intern web-01.json db-01.json   # 4 steps, cost 2, ends on db-01
 ```
 
+### AWS
+
+```sh
+rootpath collect-aws > aws.json                  # the usual AWS credentials, or -profile NAME
+rootpath analyze web-01.json aws.json            # IAM users and roles that reach AWS admin
+```
+
+`collect-aws` makes only read-only calls: `sts:GetCallerIdentity`,
+`iam:GetAccountAuthorizationDetails`, `ec2:DescribeRegions` and `ec2:DescribeInstances`. The AWS
+managed `SecurityAudit` policy allows all of them. It finds:
+
+- users and roles whose policies, their groups' included, allow every action on every resource
+  (AWS admin);
+- who may assume each role, from its trust policy and, when that trusts the whole account, from
+  the caller's own `sts:AssumeRole` permissions;
+- EC2 instances and the role their instance profile gives to code running on them.
+
+Conditions, permissions boundaries and Deny statements that may block a step make it "possible",
+not confirmed. It reads no access keys, passwords or instance user data.
+
 A scan file holds account names, groups, file paths and key fingerprints, never key contents.
 It is still a map of how to attack the host, so keep it private.
 
@@ -59,6 +79,7 @@ the lab, sets up what git cannot hold, and checks that every check finds its pat
 |---|---|
 | `main.go` | The `scan`, `collect`, `analyze` and `ui` commands |
 | `internal/graph` | Nodes, edges, Dijkstra, DOT output |
+| `internal/cloud` | AWS: read-only calls (`aws.go`), policy rules (`policy.go`), IAM and EC2 edges (`iam.go`) |
 | `internal/scan` | The scan file: writing one, and merging many into one graph |
 | `internal/ui` | The local explorer: JSON API and the embedded page in `static/` |
 | `internal/collect/collect.go` | Accounts, groups, the list of checks, edge costs |
@@ -90,4 +111,9 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
   Encrypted PEM and DSA keys print a warning.
 - Hosts are linked only by SSH keys found in scan files. Whether one host can reach another over
   the network is not checked, and an encrypted key counts as needing a manual check.
+- AWS: one account at a time. Roles trusted by other accounts, federated (SAML, OIDC) principals
+  and `NotPrincipal` print a warning and are not modelled. Service control policies and
+  resource policies are not read, permissions boundaries are not evaluated, and policy variables
+  such as `${aws:username}` are compared as plain text. Linux hosts are not linked to their EC2
+  instance yet, and escalation through IAM permissions such as `iam:PassRole` is not modelled yet.
 - "Confirmed" means the configuration allows it. The tool does not try it.

@@ -131,7 +131,7 @@ func TestLoadRejectsBadInput(t *testing.T) {
 	tests := []struct{ name, body string }{
 		{"duplicate host", `{"version":2,"host":"web-01","nodes":[],"edges":[]}`},
 		{"spoofed node id", `{"version":2,"host":"evil","nodes":[{"id":"user:web-01/root","kind":"user","host":"evil","label":"x"}]}`},
-		{"unknown kind", `{"version":2,"host":"evil","nodes":[{"id":"cloud:evil/x","kind":"cloud","host":"evil","label":"x"}]}`},
+		{"unknown kind", `{"version":2,"host":"evil","nodes":[{"id":"planet:evil/x","kind":"planet","host":"evil","label":"x"}]}`},
 		{"edge into another host", `{"version":2,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"}],
 			"edges":[{"from":"user:evil/a","to":"user:web-01/root","type":"X","cost":0}]}`},
 		{"negative cost", `{"version":2,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"},

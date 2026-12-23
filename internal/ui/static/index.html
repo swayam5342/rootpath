@@ -27,7 +27,7 @@
       <h2>Route to root</h2>
       <form id="route-form" class="route-form">
         <label>From <input id="from" list="names" required placeholder="Starting account" autocomplete="off"></label>
-        <label>To <input id="to" list="names" placeholder="Any root account" autocomplete="off"></label>
+        <label>To <input id="to" list="names" placeholder="Any root account or AWS admin" autocomplete="off"></label>
         <button class="primary" type="submit">Find route</button>
       </form>
       <div id="route" aria-live="polite"></div>
@@ -56,7 +56,9 @@
       <li class="key user">Account</li>
       <li class="key group">Group</li>
       <li class="key file">File</li>
-      <li class="key root">Root account</li>
+      <li class="key iam">IAM user or role</li>
+      <li class="key ec2">EC2 instance</li>
+      <li class="key root">Root or AWS admin</li>
       <li class="line solid">Confirmed step</li>
       <li class="line dashed">Needs a manual check</li>
       <li class="line route">Selected route</li>

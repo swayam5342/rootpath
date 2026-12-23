@@ -10,11 +10,19 @@ import (
 
 type Kind string
 
+// Linux nodes have a host name as Host; AWS nodes have the account ID.
 const (
-	User  Kind = "user"
-	Group Kind = "group"
-	File  Kind = "file"
+	User     Kind = "user"
+	Group    Kind = "group"
+	File     Kind = "file"
+	IAMUser  Kind = "iam-user"
+	IAMRole  Kind = "iam-role"
+	EC2      Kind = "ec2"       // an instance, labelled by its ID
+	AWSAdmin Kind = "aws-admin" // full control of the account, labelled "admin"
 )
+
+// Kinds lists every kind, for checking scan files.
+var Kinds = []Kind{User, Group, File, IAMUser, IAMRole, EC2, AWSAdmin}
 
 type Node struct {
 	ID    string `json:"id"`
@@ -22,6 +30,13 @@ type Node struct {
 	Host  string `json:"host"`
 	Label string `json:"label"`
 }
+
+// Account reports whether an attacker can hold this node as a login: a Linux
+// user, an IAM user or an IAM role.
+func (n Node) Account() bool { return n.Kind == User || n.Kind == IAMUser || n.Kind == IAMRole }
+
+// Target reports whether this node is a goal: a root account or AWS admin.
+func (n Node) Target() bool { return n.Kind == User && n.Label == "root" || n.Kind == AWSAdmin }
 
 // Edge means "an attacker holding From can get To".
 type Edge struct {
@@ -131,11 +146,11 @@ func (g *Graph) ShortestPath(from, to string) (path []Edge, cost int, ok bool) {
 	return path, dist[to], true
 }
 
-// Roots lists the root account of every host in the graph.
+// Roots lists every target: each host's root account and each AWS admin.
 func (g *Graph) Roots() []string {
 	var ids []string
 	for _, n := range g.Nodes() {
-		if n.Kind == User && n.Label == "root" {
+		if n.Target() {
 			ids = append(ids, n.ID)
 		}
 	}

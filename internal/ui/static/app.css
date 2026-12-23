@@ -10,6 +10,8 @@
   --user: #7cc4a4;
   --group: #c9a8f0;
   --file: #79b8ff;
+  --iam: #f2a7c3;
+  --ec2: #c8b6a6;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", sans-serif;
   color-scheme: dark;
 }
@@ -188,6 +190,8 @@ input::placeholder { color: #66718a; }
 .key.user::before { border-color: var(--user); }
 .key.group::before { border-color: var(--group); }
 .key.file::before { border-color: var(--file); }
+.key.iam::before { border-color: var(--iam); }
+.key.ec2::before { border-color: var(--ec2); border-radius: 2px; }
 .key.root::before { border-color: var(--root); }
 .line::before { width: 18px; border-top: 2px solid #4a576e; }
 .line.dashed::before { border-top-style: dashed; }

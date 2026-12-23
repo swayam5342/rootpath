@@ -3,11 +3,13 @@
 //
 //	rootpath [flags]                  scan this host and print its paths
 //	rootpath collect [flags]          scan this host and print a scan file
+//	rootpath collect-aws [flags]      read an AWS account and print a scan file
 //	rootpath analyze [flags] FILE...  merge scan files and print paths
 //	rootpath ui [flags] FILE...       explore scan files in your browser
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/swayam5342/rootpath/internal/cloud"
 	"github.com/swayam5342/rootpath/internal/collect"
 	"github.com/swayam5342/rootpath/internal/graph"
 	"github.com/swayam5342/rootpath/internal/scan"
@@ -35,12 +38,14 @@ func main() {
 		err = runScan(args)
 	case "collect":
 		err = runCollect(args)
+	case "collect-aws":
+		err = runCollectAWS(args)
 	case "analyze":
 		err = runAnalyze(args)
 	case "ui":
 		err = runUI(args)
 	default:
-		err = fmt.Errorf("unknown command %q; use collect, analyze or ui, or only flags to scan this host", cmd)
+		err = fmt.Errorf("unknown command %q; use collect, collect-aws, analyze or ui, or only flags to scan this host", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "rootpath:", err)
@@ -88,6 +93,30 @@ func runCollect(args []string) error {
 	}
 	return scan.Write(os.Stdout, scan.File{Host: *host, Collected: time.Now(), Warnings: h.Warnings,
 		Nodes: h.G.Nodes(), Edges: h.G.Edges(), Keys: h.Keys, Logins: h.Logins})
+}
+
+// runCollectAWS reads an AWS account with read-only calls and prints its
+// scan file: rootpath collect-aws > aws.json
+func runCollectAWS(args []string) error {
+	fs := flag.NewFlagSet("rootpath collect-aws", flag.ExitOnError)
+	profile := fs.String("profile", "", "AWS profile to use (default: the usual AWS environment and config)")
+	fs.Parse(args)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	c, warnings, err := cloud.NewClients(ctx, *profile)
+	if err != nil {
+		return err
+	}
+	acct, more, err := cloud.Read(ctx, c)
+	if err != nil {
+		return err
+	}
+	g := graph.New()
+	warnings = append(append(warnings, more...), cloud.Build(acct, g)...)
+	for _, w := range warnings {
+		fmt.Fprintln(os.Stderr, "warning:", w)
+	}
+	return scan.Write(os.Stdout, scan.File{Host: acct.ID, Collected: time.Now(), Warnings: warnings, Nodes: g.Nodes(), Edges: g.Edges()})
 }
 
 func runAnalyze(args []string) error {
@@ -192,7 +221,7 @@ func report(g *graph.Graph, from, format string) error {
 func startNodes(g *graph.Graph, from string) ([]string, error) {
 	var ids []string
 	for _, n := range g.Nodes() {
-		if n.Kind != graph.User || from == "" && n.Label == "root" {
+		if !n.Account() || from == "" && n.Target() {
 			continue
 		}
 		if from == "" || from == n.Label || from == n.Host+"/"+n.Label {

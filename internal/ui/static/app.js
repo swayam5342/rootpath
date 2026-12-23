@@ -6,7 +6,10 @@
 const COLOR = {
   ink: "#10141c", node: "#18202d", line: "#3d4a60", text: "#d7dde8", muted: "#8e99ad",
   route: "#ffb347", root: "#ff6b6b", user: "#7cc4a4", group: "#c9a8f0", file: "#79b8ff",
+  "iam-user": "#f2a7c3", "iam-role": "#f2a7c3", ec2: "#c8b6a6",
 };
+const ACCOUNTS = ["user", "iam-user", "iam-role"]; // kinds an attacker can start from
+const AWS_KINDS = ["iam-user", "iam-role", "ec2", "aws-admin"];
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = (id) => document.getElementById(id);
 const canvas = $("graph");
@@ -45,9 +48,11 @@ function shortName(n) {
   return n.kind === "file" ? n.label.split("/").pop() : name(n);
 }
 function kindName(n) {
+  if (n.kind === "aws-admin") return "Full control";
   if (n.isRoot) return "Root account";
-  return { user: "Account", group: "Group", file: "File" }[n.kind] || n.kind;
+  return { user: "Account", group: "Group", file: "File", "iam-user": "IAM user", "iam-role": "IAM role", ec2: "EC2 instance" }[n.kind] || n.kind;
 }
+function where(n) { return AWS_KINDS.includes(n.kind) ? `of AWS account ${n.host}` : `on ${n.host}`; }
 function resolve(text) {
   return S.byName.get(text.trim().toLowerCase()) || null;
 }
@@ -64,7 +69,7 @@ function build(data) {
     const a = i * 2.39996; // golden angle: an even spiral, the same on every load
     const r = 40 + 18 * Math.sqrt(i);
     const node = {
-      ...n, isRoot: n.kind === "user" && n.label === "root",
+      ...n, isRoot: n.kind === "user" && n.label === "root" || n.kind === "aws-admin",
       x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r, vx: 0, vy: 0, pinned: false,
       out: [], in: [],
     };
@@ -269,6 +274,13 @@ function glyph(n, r, color) {
   if (n.kind === "group") {
     person(n.x - r * 0.3, n.y + r * 0.05, r * 0.62, color);
     person(n.x + r * 0.3, n.y + r * 0.05, r * 0.62, color);
+  } else if (n.kind === "ec2") { // a chip
+    const s = r * 0.95;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(n.x - s / 2, n.y - s / 2, s, s);
+    ctx.fillStyle = color;
+    ctx.fillRect(n.x - s / 6, n.y - s / 6, s / 3, s / 3);
   } else if (n.kind === "file") {
     const w = r * 0.85, h = r * 1.1, x = n.x - w / 2, y = n.y - h / 2, f = w * 0.35;
     ctx.strokeStyle = color;
@@ -337,9 +349,9 @@ function select(n) {
   box.hidden = false;
   box.append(
     el("h2", {}, name(n)),
-    el("p", { class: "kind-line" }, `${kindName(n)} on ${n.host}`),
+    el("p", { class: "kind-line" }, `${kindName(n)} ${where(n)}`),
     el("div", { class: "actions" },
-      n.kind === "user" && !n.isRoot ? el("button", { class: "ghost", type: "button", onclick: () => routeFrom(n) }, "Route from here") : null,
+      ACCOUNTS.includes(n.kind) && !n.isRoot ? el("button", { class: "ghost", type: "button", onclick: () => routeFrom(n) }, "Route from here") : null,
       el("button", { class: "ghost", type: "button", onclick: () => { $("to").value = name(n); $("from").focus(); } }, "Route to here"),
     ),
     edgeList("What this gives an attacker", n.out, (e) => e.to),
@@ -511,7 +523,7 @@ canvas.addEventListener("pointerup", () => {
 
 canvas.addEventListener("dblclick", (ev) => {
   const n = hit(ev);
-  if (n && n.kind === "user" && !n.isRoot) routeFrom(n);
+  if (n && ACCOUNTS.includes(n.kind) && !n.isRoot) routeFrom(n);
 });
 
 canvas.addEventListener("wheel", (ev) => {

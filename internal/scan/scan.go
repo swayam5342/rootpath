@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/swayam5342/rootpath/internal/graph"
@@ -171,6 +172,4 @@ func read(path string) (File, error) {
 	return f, nil
 }
 
-func validKind(k graph.Kind) bool {
-	return k == graph.User || k == graph.Group || k == graph.File
-}
+func validKind(k graph.Kind) bool { return slices.Contains(graph.Kinds, k) }

@@ -41,7 +41,7 @@ func Handler(g *graph.Graph, warnings []string) http.Handler {
 		routes := []route{}
 		roots := g.Roots()
 		for _, n := range g.Nodes() {
-			if n.Kind != graph.User || n.Label == "root" {
+			if !n.Account() || n.Target() {
 				continue
 			}
 			if path, cost, ok := g.CheapestPath(n.ID, roots); ok {
