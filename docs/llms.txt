@@ -4,7 +4,7 @@
 
 ## Docs
 
-- [Overview](https://swayam5342.github.io/rootpath/): what rootpath checks, its read-only rules, and how to run the demo
+- [Overview](https://github.swayam.li/rootpath/): what rootpath checks, its read-only rules, and how to run the demo
 - [Write-up](https://blog.swayam.li/blog/rootpath/): a blog post with a worked example from a Linux login to AWS admin in five steps, and the design behind the graph, the host-to-cloud link, IAM evaluation and fix ranking
 
 ## Source
