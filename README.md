@@ -152,3 +152,7 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
 - A host is linked to its instance by the ID in its own files. Live firewall rules are not read,
   only rules saved in `/etc/iptables/rules.v4`, `/etc/sysconfig/iptables` and `/etc/nftables.conf`.
 - "Confirmed" means the configuration allows it. The tool does not try it.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
