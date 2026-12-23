@@ -30,6 +30,40 @@ func TestAddEdgeRejectsBadInput(t *testing.T) {
 	}
 }
 
+func TestBestFixesRanksEdgesThatCutOffMostAccounts(t *testing.T) {
+	g := New()
+	dev, intern, eve := g.AddNode(User, "h", "dev"), g.AddNode(User, "h", "intern"), g.AddNode(User, "h", "eve")
+	ops, all, root := g.AddNode(User, "h", "ops"), g.AddNode(Group, "h", "(everyone)"), g.AddNode(User, "h", "root")
+	nobody := g.AddNode(User, "h", "nobody") // no route: not counted
+	sudo := Edge{From: ops, To: root, Type: "CanSudo", Cost: 1, Fix: "tighten sudo"}
+	for _, e := range []Edge{
+		{From: dev, To: ops, Type: "CanSudo", Cost: 1, Fix: "a"},
+		{From: intern, To: all, Type: "MemberOf"}, // no Fix: never ranked
+		{From: all, To: ops, Type: "CanWrite", Cost: 1, Fix: "b"},
+		sudo,
+		{From: eve, To: ops, Type: "CanSudo", Cost: 1, Fix: "c"},
+		{From: eve, To: root, Type: "CanRead", Cost: 15, Fix: "d"}, // eve's second route
+	} {
+		if err := g.AddEdge(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cuts := g.BestFixes([]string{dev, eve, intern, nobody})
+	if len(cuts) != 3 || cuts[0].Edge != sudo || len(cuts[0].Accounts) != 2 {
+		t.Fatalf("cuts=%+v", cuts)
+	}
+	for _, c := range cuts {
+		for _, a := range c.Accounts {
+			if a == eve {
+				t.Errorf("eve has a second route, so %q does not cut eve off", c.Edge.Fix)
+			}
+		}
+		if c.Edge.Fix == "" {
+			t.Errorf("edge without a fix ranked: %+v", c.Edge)
+		}
+	}
+}
+
 func TestCheapestPathPicksTheEasiestRoot(t *testing.T) {
 	g := New()
 	dev, r1, r2 := g.AddNode(User, "a", "dev"), g.AddNode(User, "a", "root"), g.AddNode(User, "b", "root")

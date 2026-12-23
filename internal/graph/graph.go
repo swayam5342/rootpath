@@ -172,6 +172,63 @@ func (g *Graph) CheapestPath(from string, to []string) (path []Edge, cost int, o
 	return path, cost, ok
 }
 
+// Cut is one edge that, removed alone, leaves Accounts with no route to any target.
+type Cut struct {
+	Edge     Edge     `json:"edge"`
+	Accounts []string `json:"accounts"`
+}
+
+// BestFixes ranks the edges whose removal cuts off the most of starts from
+// every target. Edges without a Fix, such as joining (everyone), are skipped.
+func (g *Graph) BestFixes(starts []string) []Cut {
+	roots, targets := g.Roots(), map[string]bool{}
+	for _, r := range roots {
+		targets[r] = true
+	}
+	var cuts []Cut
+	at := map[Edge]int{}
+	for _, s := range starts {
+		path, _, ok := g.CheapestPath(s, roots)
+		if !ok {
+			continue
+		}
+		// An edge that cuts s off lies on every route, so on the cheapest one.
+		for _, e := range path {
+			if e.Fix == "" || g.reaches(s, targets, e) {
+				continue
+			}
+			i, seen := at[e]
+			if !seen {
+				i, at[e] = len(cuts), len(cuts)
+				cuts = append(cuts, Cut{Edge: e})
+			}
+			cuts[i].Accounts = append(cuts[i].Accounts, s)
+		}
+	}
+	sort.SliceStable(cuts, func(i, j int) bool { return len(cuts[i].Accounts) > len(cuts[j].Accounts) })
+	return cuts
+}
+
+// reaches reports whether from reaches a target other than itself without skip.
+func (g *Graph) reaches(from string, targets map[string]bool, skip Edge) bool {
+	seen, stack := map[string]bool{from: true}, []string{from}
+	for len(stack) > 0 {
+		at := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, e := range g.out[at] {
+			if e == skip || seen[e.To] {
+				continue
+			}
+			if targets[e.To] {
+				return true
+			}
+			seen[e.To] = true
+			stack = append(stack, e.To)
+		}
+	}
+	return false
+}
+
 // WriteDOT prints the graph for Graphviz: rootpath -format dot | dot -Tsvg
 func (g *Graph) WriteDOT(w io.Writer) {
 	fmt.Fprintln(w, "digraph rootpath {\n  rankdir=LR;")

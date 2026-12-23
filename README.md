@@ -20,6 +20,10 @@ sudo ./rootpath -format json > graph.json
 
 It works without sudo, but it then cannot read sudoers and will warn you.
 
+After the routes, the text report ranks the best fixes: the single changes that each cut the most
+accounts off from every root account and AWS admin. A change that only forces an account onto a
+costlier route is not listed, because the account still gets there.
+
 ### Many hosts
 
 Collect on each host, then analyze the files together on your own machine:

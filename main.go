@@ -211,8 +211,31 @@ func report(g *graph.Graph, from, format string) error {
 	}
 	if found == 0 {
 		fmt.Println("No path to root found by the current checks.")
+		return nil
 	}
+	printFixes(g.BestFixes(starts), name)
 	return nil
+}
+
+// printFixes lists the single changes that cut the most accounts off from
+// every target, top five first.
+func printFixes(cuts []graph.Cut, name func(string) string) {
+	if len(cuts) == 0 {
+		fmt.Println("Best fixes: none. Every account with a route has another one, so no single change cuts it off.")
+		return
+	}
+	fmt.Println("Best fixes (each one alone cuts these accounts off from root and AWS admin):")
+	for i, c := range cuts[:min(5, len(cuts))] {
+		names := make([]string, len(c.Accounts))
+		for j, a := range c.Accounts {
+			names[j] = name(a)
+		}
+		fmt.Printf("  %d. %s\n     cuts off %d: %s\n     edge: %s -> %s  [%s]\n",
+			i+1, c.Edge.Fix, len(names), strings.Join(names, ", "), c.Edge.From, c.Edge.To, c.Edge.Type)
+	}
+	if len(cuts) > 5 {
+		fmt.Printf("  and %d more\n", len(cuts)-5)
+	}
 }
 
 // startNodes finds the user given as "user" or "host/user", or every user
