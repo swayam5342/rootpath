@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rootpath: from a Linux login to AWS admin, step by step</title>
+<meta name="description" content="rootpath is a read-only attack path mapper for Linux and AWS. It links sudo rules, SUID files, cron jobs, SSH keys, instance roles and IAM policies into the routes an attacker would take to root or AWS admin.">
+<link rel="canonical" href="https://swayam5342.github.io/rootpath/">
+<meta property="og:title" content="rootpath: from a Linux login to AWS admin, step by step">
+<meta property="og:description" content="A read-only attack path mapper that follows a route from a Linux host into the AWS account behind it.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://swayam5342.github.io/rootpath/">
+<meta property="og:image" content="https://swayam5342.github.io/rootpath/explorer.png">
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="home" href="./">rootpath</a>
+  <nav aria-label="Site">
+    <a href="https://blog.swayam.li/blog/rootpath/">Write-up</a>
+    <a href="https://github.com/swayam5342/rootpath">Source on GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div>
+      <h1>From a Linux login to AWS admin, step by step</h1>
+      <p class="lede">rootpath answers one question: if an attacker gets this low-privileged account, how could they reach root or AWS admin? It links single weaknesses into the route they would take, and it only reads.</p>
+      <p class="prose">Scanners such as linPEAS list what is wrong on one host. rootpath follows the route off the host: through an SSH key into the next machine, or through the instance role into the AWS account behind it.</p>
+      <div class="actions">
+        <a class="button" href="https://blog.swayam.li/blog/rootpath/">Read the write-up</a>
+        <a href="#try">Run the demo</a>
+      </div>
+    </div>
+
+    <figure class="route" aria-labelledby="route-cap">
+      <div class="realm host">
+        <p class="realm-name">Linux host web-01</p>
+        <div class="node" style="--d:0s"><span class="id">intern</span><span class="what">a low-privileged account</span></div>
+        <div class="edge" style="--d:.2s"><span class="n">1</span><span class="type">MemberOf</span><span class="why">every account</span></div>
+        <div class="node" style="--d:.6s"><span class="id">(everyone)</span><span class="what">every process on the host</span></div>
+      </div>
+      <div class="edge cross" style="--d:.7s"><span class="n">2</span><span class="type">OnInstance</span><span class="why">any process can ask 169.254.169.254 for the instance role's keys</span></div>
+      <div class="realm cloud">
+        <p class="realm-name">AWS account 111111111111</p>
+        <div class="node" style="--d:1.15s"><span class="id">i-0abc1234def567890</span><span class="what">the EC2 instance web-01 runs on</span></div>
+        <div class="edge" style="--d:1.25s"><span class="n">3</span><span class="type">HasRole</span><span class="why">its instance profile holds role web-app</span></div>
+        <div class="node" style="--d:1.65s"><span class="id">web-app</span><span class="what">IAM role</span></div>
+        <div class="edge" style="--d:1.75s"><span class="n">4</span><span class="type">CanAssume</span><span class="why">deploy trusts the account; web-app may assume it</span></div>
+        <div class="node" style="--d:2.15s"><span class="id">deploy</span><span class="what">IAM role</span></div>
+        <div class="edge" style="--d:2.25s"><span class="n">5</span><span class="type">IsAdmin</span><span class="why">AdministratorAccess is attached</span></div>
+        <div class="node target" style="--d:2.65s"><span class="id">admin</span><span class="what">every action on every resource</span></div>
+      </div>
+      <figcaption id="route-cap">The demo route: five steps, none of which a single-host scan would flag, from web-01's intern account to full control of the AWS account.</figcaption>
+    </figure>
+  </section>
+
+  <section class="prose" aria-labelledby="how">
+    <h2 id="how">How it works</h2>
+    <p>Run <code>rootpath collect</code> on each host and <code>rootpath collect-aws</code> against the account. Each writes a JSON scan file. <code>rootpath analyze</code> merges the files into one graph, where an edge means "an attacker holding this can get that", and finds the cheapest route from every account to every root account and to AWS admin.</p>
+    <p>Hosts are joined when a private key on one matches an <code>authorized_keys</code> line on another, and a host is joined to its EC2 instance by the instance ID in its own files. A step that depends on something rootpath cannot see is marked as needing a manual check, never as confirmed.</p>
+  </section>
+
+  <figure class="wide">
+    <img class="shot" src="explorer.png" width="1802" height="1035" alt="The rootpath explorer: a graph of accounts, groups and roles across two hosts and an AWS account, with the route from web-01's intern account to AWS admin drawn in amber and listed step by step in the side panel.">
+    <figcaption><code>rootpath ui</code> opens a local explorer: search the graph, pick any two nodes for a route, and see which single fix cuts off the most accounts.</figcaption>
+  </figure>
+
+  <section class="prose" aria-labelledby="fixes">
+    <h2 id="fixes">Find the fix that matters</h2>
+    <p>Every step comes with a fix, but some fixes matter more than others. rootpath ranks the single changes that each leave the most accounts with no route at all. Across both demo hosts and the AWS account:</p>
+<pre><code>Best fixes (each one alone cuts these accounts off from root and AWS admin):
+  1. Replace managed policy AdministratorAccess attached to role deploy
+     with a policy that allows only what deploy needs
+     <span class="hl">cuts off 2: 111111111111/deploy, 111111111111/web-app</span>
+  2. Remove sts:AssumeRole on deploy from inline policy deploy-access of role web-app
+     <span class="hl">cuts off 1: 111111111111/web-app</span>
+  3. Tighten the rule for deploy in /etc/sudoers
+     <span class="hl">cuts off 1: db-01/deploy</span></code></pre>
+    <p>The intern is not on that list. It has a second route, through a readable SSH key to db-01, so no single change cuts it off. A change that only pushes an account onto a costlier route is not counted, because the account still gets there.</p>
+  </section>
+
+  <section class="prose" aria-labelledby="checks">
+    <h2 id="checks">What it checks</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Where</th><th scope="col">What it looks for</th><th scope="col">ATT&amp;CK</th></tr></thead>
+        <tbody>
+          <tr><td>sudo</td><td>Rules, all four alias kinds, and programs that can run a shell</td><td>T1548.003</td></tr>
+          <tr><td>SUID</td><td>Set-user-ID files that can run other programs</td><td>T1548.001</td></tr>
+          <tr><td>Docker</td><td>A writable socket or the <code>docker</code> group</td><td>T1611</td></tr>
+          <tr><td>cron</td><td>Jobs that run a file someone else can write</td><td>T1053.003</td></tr>
+          <tr><td>SSH</td><td>Readable private keys, and the hosts whose <code>authorized_keys</code> accept them</td><td>T1552.004, T1021.004</td></tr>
+          <tr><td>EC2</td><td>The instance role any local process can fetch</td><td>T1552.005</td></tr>
+          <tr><td>IAM</td><td>Admin policies, role trust, and five escalation patterns such as <code>iam:PassRole</code> and <code>iam:CreateAccessKey</code></td><td>T1078.004, T1098</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="prose" aria-labelledby="readonly">
+    <h2 id="readonly">Read-only, by rule</h2>
+    <ul>
+      <li>It never changes the host or the account. <code>collect</code> prints its scan to standard output, and a test fails if the AWS code calls anything not named Get, List or Describe.</li>
+      <li>It never stores secrets. A key is recorded by its path and fingerprint; access keys, passwords and instance user data are not read.</li>
+      <li>Input it does not understand produces a warning, never a silent skip.</li>
+    </ul>
+  </section>
+
+  <section class="prose" aria-labelledby="try">
+    <h2 id="try">Run the demo</h2>
+    <p>You need Go 1.25 and Linux or WSL. The demo hosts are folders in the repository, so nothing on your machine is scanned.</p>
+<pre><code>git clone https://github.com/swayam5342/rootpath && cd rootpath
+go build -o rootpath .
+./rootpath collect -root testdata/lab -host web-01 &gt; web-01.json
+./rootpath analyze -from web-01/intern web-01.json testdata/aws-lab.json
+<span class="c"># web-01/intern -&gt; 111111111111/admin  (5 steps, cost 2)</span>
+./rootpath ui web-01.json testdata/aws-lab.json
+<span class="c"># rootpath explorer: open http://127.0.0.1:7474/</span></code></pre>
+    <p>Only run it on systems you own or have written permission to test.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>rootpath is written in Go by Swayam. <a href="https://blog.swayam.li/blog/rootpath/">Read how it works</a> or <a href="https://github.com/swayam5342/rootpath">browse the source</a>.</p>
+</footer>
+</body>
+</html>

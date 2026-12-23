@@ -5,6 +5,10 @@ of chained steps. It only reads and never exploits or changes anything.
 
 Only run it on systems you own or have written permission to test.
 
+The [project site](https://swayam5342.github.io/rootpath/) shows the demo route, and the
+[write-up](https://blog.swayam.li/blog/rootpath/) explains the design. The site is plain HTML in
+`docs/`, served by GitHub Pages from the `main` branch.
+
 ## Use
 
 ```sh
