@@ -1,0 +1,40 @@
+# rootpath
+
+Maps how a low-privileged Linux user could reach root, as a graph of chained steps.
+It only reads the host and never exploits or changes anything.
+
+Only run it on systems you own or have written permission to test.
+
+## Use
+
+```sh
+go test ./...
+go build -o rootpath .
+
+./rootpath -root testdata/lab -host web-01 -from dev   # demo host, safe to run
+sudo ./rootpath                                        # this machine, every user
+sudo ./rootpath -format dot | dot -Tsvg > graph.svg    # needs Graphviz
+sudo ./rootpath -format json > graph.json
+```
+
+It works without sudo, but it then cannot read sudoers and will warn you.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `internal/graph` | Nodes, edges, Dijkstra, DOT output |
+| `internal/collect/collect.go` | Accounts, groups, the list of checks, edge costs |
+| `internal/collect/sudo.go` | Sudo check |
+| `internal/collect/suid.go` | SUID check |
+
+To add a check, write a `func(*Host) error` and add it to `Checks`.
+
+## Known limits
+
+- Sudoers aliases, custom includes and numeric (`#uid`) entries are not supported. Aliases and
+  custom includes print a warning; `#uid` entries are read as comments.
+- Sudo's "last matching rule wins" order is not modelled, so a later, stricter rule is missed.
+- Only local accounts are read, not LDAP or SSSD.
+- The SUID check does not look at `nosuid` mounts, file capabilities or ACLs.
+- "Confirmed" means the configuration allows it. The tool does not try it.

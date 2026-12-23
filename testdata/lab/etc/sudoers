@@ -1,0 +1,4 @@
+Defaults env_reset
+root ALL=(ALL:ALL) ALL
+%admins ALL=(ALL:ALL) NOPASSWD: ALL
+dev ALL=(ops) NOPASSWD: /usr/bin/vim
