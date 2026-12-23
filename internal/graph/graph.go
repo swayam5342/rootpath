@@ -131,6 +131,32 @@ func (g *Graph) ShortestPath(from, to string) (path []Edge, cost int, ok bool) {
 	return path, dist[to], true
 }
 
+// Roots lists the root account of every host in the graph.
+func (g *Graph) Roots() []string {
+	var ids []string
+	for _, n := range g.Nodes() {
+		if n.Kind == User && n.Label == "root" {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
+}
+
+// CheapestPath returns the cheapest path from one node to any of several,
+// preferring fewer steps when costs tie.
+func (g *Graph) CheapestPath(from string, to []string) (path []Edge, cost int, ok bool) {
+	for _, t := range to {
+		if t == from {
+			continue
+		}
+		p, c, found := g.ShortestPath(from, t)
+		if found && (!ok || c < cost || c == cost && len(p) < len(path)) {
+			path, cost, ok = p, c, true
+		}
+	}
+	return path, cost, ok
+}
+
 // WriteDOT prints the graph for Graphviz: rootpath -format dot | dot -Tsvg
 func (g *Graph) WriteDOT(w io.Writer) {
 	fmt.Fprintln(w, "digraph rootpath {\n  rankdir=LR;")

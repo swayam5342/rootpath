@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rootpath explorer</title>
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <h1 class="mark">rootpath</h1>
+  <p class="summary" id="summary">Loading the scan</p>
+  <button class="ghost warn" id="warn-toggle" type="button" hidden aria-expanded="false" aria-controls="warnings"></button>
+</header>
+
+<main class="layout">
+  <aside class="side" aria-label="Explore the scan">
+    <section class="block">
+      <h2><label for="search">Find an account, group or file</label></h2>
+      <input id="search" type="search" list="names" placeholder="dev, admins, /etc/crontab" autocomplete="off">
+      <datalist id="names"></datalist>
+    </section>
+
+    <section class="block">
+      <h2>Route to root</h2>
+      <form id="route-form" class="route-form">
+        <label>From <input id="from" list="names" required placeholder="Starting account" autocomplete="off"></label>
+        <label>To <input id="to" list="names" placeholder="Any root account" autocomplete="off"></label>
+        <button class="primary" type="submit">Find route</button>
+      </form>
+      <div id="route" aria-live="polite"></div>
+    </section>
+
+    <section class="block">
+      <h2>Accounts that reach root</h2>
+      <ol id="reach" class="reach"></ol>
+    </section>
+
+    <section class="block" id="details" hidden aria-live="polite"></section>
+
+    <section class="block">
+      <h2>Show on the graph</h2>
+      <label class="check"><input type="checkbox" id="show-possible" checked> Steps that need a manual check</label>
+      <label class="check"><input type="checkbox" id="show-everyone"> Each account's link to (everyone)</label>
+    </section>
+  </aside>
+
+  <section class="stage" aria-label="Attack graph">
+    <canvas id="graph" role="img" aria-label="Attack graph. Use the panel to search, select nodes and find routes."></canvas>
+    <div class="tools">
+      <button class="ghost" id="fit" type="button">Fit to screen</button>
+    </div>
+    <ul class="legend" aria-label="Legend">
+      <li class="key user">Account</li>
+      <li class="key group">Group</li>
+      <li class="key file">File</li>
+      <li class="key root">Root account</li>
+      <li class="line solid">Confirmed step</li>
+      <li class="line dashed">Needs a manual check</li>
+      <li class="line route">Selected route</li>
+    </ul>
+    <p class="hint">Drag to move, scroll to zoom, double-click an account to route from it.</p>
+  </section>
+</main>
+
+<aside id="warnings" class="warnings" hidden aria-label="Scan warnings">
+  <h2>Scan warnings</h2>
+  <p class="muted">Things the scan could not read or does not understand yet. Routes may be missing where these apply.</p>
+  <ul id="warning-list"></ul>
+</aside>
+</body>
+</html>

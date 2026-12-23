@@ -20,6 +20,24 @@ sudo ./rootpath -format json > graph.json
 
 It works without sudo, but it then cannot read sudoers and will warn you.
 
+### Many hosts
+
+Collect on each host, then analyze the files together on your own machine:
+
+```sh
+sudo ./rootpath collect > web-01.json            # on each host; -root and -host as above
+./rootpath analyze web-01.json db-01.json        # every account's cheapest route to root
+./rootpath analyze -from db-01/intern *.json     # name the host when a user is on several
+./rootpath ui *.json                             # explorer at http://127.0.0.1:7474
+```
+
+A scan file holds account names, groups, file paths and key fingerprints, never key contents.
+It is still a map of how to attack the host, so keep it private.
+
+The explorer draws the graph, lists every account that reaches root, and shows a route step by
+step with its ATT&CK technique and a fix. It listens only on loopback and answers only requests
+addressed to `localhost` or `127.0.0.1`.
+
 The demo host in `testdata/lab` has a case for every check. Git cannot store SUID bits,
 world-writable modes or file owners, so a fresh checkout shows the sudo, SSH and Docker paths,
 plus warnings about unknown UIDs: the files belong to you, not to a lab account. `go test` copies
@@ -29,7 +47,10 @@ the lab, sets up what git cannot hold, and checks that every check finds its pat
 
 | Path | Purpose |
 |---|---|
+| `main.go` | The `scan`, `collect`, `analyze` and `ui` commands |
 | `internal/graph` | Nodes, edges, Dijkstra, DOT output |
+| `internal/scan` | The scan file: writing one, and merging many into one graph |
+| `internal/ui` | The local explorer: JSON API and the embedded page in `static/` |
 | `internal/collect/collect.go` | Accounts, groups, the list of checks, edge costs |
 | `internal/collect/sudo.go` | Sudo check |
 | `internal/collect/suid.go` | SUID check |

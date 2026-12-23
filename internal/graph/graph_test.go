@@ -29,3 +29,25 @@ func TestAddEdgeRejectsBadInput(t *testing.T) {
 		t.Error("negative cost accepted")
 	}
 }
+
+func TestCheapestPathPicksTheEasiestRoot(t *testing.T) {
+	g := New()
+	dev, r1, r2 := g.AddNode(User, "a", "dev"), g.AddNode(User, "a", "root"), g.AddNode(User, "b", "root")
+	g.AddNode(Group, "a", "root") // a group named root is not a root account
+	for _, e := range []Edge{{From: dev, To: r1, Cost: 5}, {From: dev, To: r2, Cost: 1}} {
+		if err := g.AddEdge(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots := g.Roots()
+	if len(roots) != 2 {
+		t.Fatalf("roots=%v", roots)
+	}
+	path, cost, ok := g.CheapestPath(dev, roots)
+	if !ok || cost != 1 || path[0].To != r2 {
+		t.Fatalf("path=%v cost=%d ok=%v", path, cost, ok)
+	}
+	if _, _, ok := g.CheapestPath(r1, []string{r1}); ok {
+		t.Fatal("a node is not a path to itself")
+	}
+}
