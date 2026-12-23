@@ -28,6 +28,7 @@ It works without sudo, but it then cannot read sudoers and will warn you.
 | `internal/collect/sudo.go` | Sudo check |
 | `internal/collect/suid.go` | SUID check |
 | `internal/collect/docker.go` | Docker socket and group check |
+| `internal/collect/cron.go` | Writable cron job check |
 
 To add a check, write a `func(*Host) error` and add it to `Checks`.
 
@@ -38,4 +39,7 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
 - Sudo's "last matching rule wins" order is not modelled, so a later, stricter rule is missed.
 - Only local accounts are read, not LDAP or SSSD.
 - The SUID check does not look at `nosuid` mounts, file capabilities or ACLs.
+- The cron check reads `/etc/crontab`, `/etc/cron.d` and the `cron.hourly`-style folders, not user
+  crontabs in `/var/spool/cron`. Commands found through `PATH` print a warning, and only a
+  program's own folder is checked, not the folders above it.
 - "Confirmed" means the configuration allows it. The tool does not try it.

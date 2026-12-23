@@ -59,7 +59,8 @@ var Checks = []Check{
 	{"sudo", checkSudo},
 	{"suid", checkSUID},
 	{"docker", checkDocker},
-	// TODO: writable cron jobs, readable SSH keys
+	{"cron", checkCron},
+	// TODO: readable SSH keys
 }
 
 // Run loads accounts and then runs every check. A failed check becomes a
