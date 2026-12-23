@@ -29,6 +29,7 @@ It works without sudo, but it then cannot read sudoers and will warn you.
 | `internal/collect/suid.go` | SUID check |
 | `internal/collect/docker.go` | Docker socket and group check |
 | `internal/collect/cron.go` | Writable cron job check |
+| `internal/collect/ssh.go` | Readable SSH private key check |
 
 To add a check, write a `func(*Host) error` and add it to `Checks`.
 
@@ -42,4 +43,8 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
 - The cron check reads `/etc/crontab`, `/etc/cron.d` and the `cron.hourly`-style folders, not user
   crontabs in `/var/spool/cron`. Commands found through `PATH` print a warning, and only a
   program's own folder is checked, not the folders above it.
+- The SSH check looks for keys only in each account's `~/.ssh`. It does not read `sshd_config`, so
+  a key in `authorized_keys` counts even if, for example, `PermitRootLogin no` blocks it.
+  Encrypted PEM and DSA keys print a warning, and a key that opens no account on this host is
+  not reported yet.
 - "Confirmed" means the configuration allows it. The tool does not try it.

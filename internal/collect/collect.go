@@ -28,6 +28,7 @@ const everyone = "(everyone)"
 type account struct {
 	name     string
 	uid, gid int
+	home     string
 }
 
 type group struct {
@@ -60,7 +61,7 @@ var Checks = []Check{
 	{"suid", checkSUID},
 	{"docker", checkDocker},
 	{"cron", checkCron},
-	// TODO: readable SSH keys
+	{"ssh", checkSSH},
 }
 
 // Run loads accounts and then runs every check. A failed check becomes a
@@ -168,7 +169,7 @@ func parsePasswd(s string) []account {
 		uid, err1 := strconv.Atoi(f[2])
 		gid, err2 := strconv.Atoi(f[3])
 		if err1 == nil && err2 == nil {
-			out = append(out, account{f[0], uid, gid})
+			out = append(out, account{f[0], uid, gid, f[5]})
 		}
 	}
 	return out
