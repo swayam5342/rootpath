@@ -2,7 +2,9 @@ package cloud
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -10,6 +12,8 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+	"github.com/aws/aws-sdk-go-v2/service/organizations"
+	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"github.com/swayam5342/rootpath/internal/graph"
@@ -26,6 +30,10 @@ type IAMAPI interface {
 	GetAccountAuthorizationDetails(context.Context, *iam.GetAccountAuthorizationDetailsInput, ...func(*iam.Options)) (*iam.GetAccountAuthorizationDetailsOutput, error)
 }
 
+type OrganizationsAPI interface {
+	DescribeOrganization(context.Context, *organizations.DescribeOrganizationInput, ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error)
+}
+
 type EC2API interface {
 	DescribeRegions(context.Context, *ec2.DescribeRegionsInput, ...func(*ec2.Options)) (*ec2.DescribeRegionsOutput, error)
 	DescribeInstances(context.Context, *ec2.DescribeInstancesInput, ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error)
@@ -35,6 +43,7 @@ type EC2API interface {
 type Clients struct {
 	STS    STSAPI
 	IAM    IAMAPI
+	Org    OrganizationsAPI
 	EC2    func(region string) EC2API
 	Region string // where the list of regions is asked for
 }
@@ -58,6 +67,7 @@ func NewClients(ctx context.Context, profile string) (Clients, []string, error) 
 	return Clients{
 		STS:    sts.NewFromConfig(cfg),
 		IAM:    iam.NewFromConfig(cfg),
+		Org:    organizations.NewFromConfig(cfg),
 		EC2:    func(r string) EC2API { return ec2.NewFromConfig(cfg, func(o *ec2.Options) { o.Region = r }) },
 		Region: cfg.Region,
 	}, warnings, nil
@@ -75,6 +85,19 @@ func Read(ctx context.Context, c Clients) (Account, []string, error) {
 		return a, nil, fmt.Errorf("finding the account: %w", err)
 	}
 	a.ID = aws.ToString(id.Account)
+
+	// Service control policies bind every member account but its organization's
+	// management account, and a member account cannot read them.
+	org, err := c.Org.DescribeOrganization(ctx, &organizations.DescribeOrganizationInput{})
+	var notInOrg *orgtypes.AWSOrganizationsNotInUseException
+	switch {
+	case errors.As(err, &notInOrg):
+	case err != nil:
+		a.InOrg = true
+		warn("organizations: cannot tell whether the account is in an AWS Organization (%v), so steps that service control policies could block are marked possible", err)
+	default:
+		a.InOrg = org.Organization == nil || aws.ToString(org.Organization.MasterAccountId) != a.ID
+	}
 
 	var users []iamtypes.UserDetail
 	var roles []iamtypes.RoleDetail
@@ -107,8 +130,9 @@ func Read(ctx context.Context, c Clients) (Account, []string, error) {
 	}
 
 	missing := map[string]bool{}
-	docs := func(owner string, inline []iamtypes.PolicyDetail, attached []iamtypes.AttachedPolicy) []Doc {
-		var out []Doc
+	// docs also returns the ARNs of the customer managed policies, which their
+	// holder could rewrite with iam:CreatePolicyVersion.
+	docs := func(owner string, inline []iamtypes.PolicyDetail, attached []iamtypes.AttachedPolicy) (out []Doc, own []string) {
 		for _, p := range inline {
 			doc, err := parsePolicy(aws.ToString(p.PolicyDocument))
 			if err != nil {
@@ -128,34 +152,46 @@ func Read(ctx context.Context, c Clients) (Account, []string, error) {
 				continue
 			}
 			out = append(out, Doc{"managed policy " + aws.ToString(p.PolicyName) + " attached to " + owner, doc})
+			if !strings.HasPrefix(arn, "arn:aws:iam::aws:") { // AWS managed policies cannot be changed
+				own = append(own, arn)
+			}
 		}
-		return out
+		return out, own
 	}
-	boundary := func(b *iamtypes.AttachedPermissionsBoundary) string {
+	boundary := func(p *Principal, b *iamtypes.AttachedPermissionsBoundary) {
 		if b == nil {
-			return ""
+			return
 		}
-		return aws.ToString(b.PermissionsBoundaryArn)
+		p.Boundary = aws.ToString(b.PermissionsBoundaryArn)
+		if doc, ok := managed[p.Boundary]; ok {
+			p.BoundaryPolicy = &doc
+		} else {
+			warn("iam: permissions boundary %s of %s was not returned, so steps it could block are marked possible", p.Boundary, p.Name)
+		}
 	}
 
 	for _, u := range users {
 		name := aws.ToString(u.UserName)
-		p := Principal{Kind: graph.IAMUser, Name: name, ARN: aws.ToString(u.Arn), Boundary: boundary(u.PermissionsBoundary),
-			Policies: docs("user "+name, u.UserPolicyList, u.AttachedManagedPolicies)}
+		p := Principal{Kind: graph.IAMUser, Name: name, ARN: aws.ToString(u.Arn)}
+		p.Policies, p.Managed = docs("user "+name, u.UserPolicyList, u.AttachedManagedPolicies)
+		boundary(&p, u.PermissionsBoundary)
 		for _, gn := range u.GroupList {
 			g, ok := groups[gn]
 			if !ok {
 				warn("iam: user %s is in group %s, which was not returned", name, gn)
 				continue
 			}
-			p.Policies = append(p.Policies, docs("group "+gn, g.GroupPolicyList, g.AttachedManagedPolicies)...)
+			more, own := docs("group "+gn, g.GroupPolicyList, g.AttachedManagedPolicies)
+			p.Policies, p.Managed = append(p.Policies, more...), append(p.Managed, own...)
+			p.Groups = append(p.Groups, aws.ToString(g.Arn))
 		}
 		a.Principals = append(a.Principals, p)
 	}
 	for _, r := range roles {
 		name := aws.ToString(r.RoleName)
-		p := Principal{Kind: graph.IAMRole, Name: name, ARN: aws.ToString(r.Arn), Boundary: boundary(r.PermissionsBoundary),
-			Policies: docs("role "+name, r.RolePolicyList, r.AttachedManagedPolicies)}
+		p := Principal{Kind: graph.IAMRole, Name: name, ARN: aws.ToString(r.Arn)}
+		p.Policies, p.Managed = docs("role "+name, r.RolePolicyList, r.AttachedManagedPolicies)
+		boundary(&p, r.PermissionsBoundary)
 		trust, err := parsePolicy(aws.ToString(r.AssumeRolePolicyDocument))
 		if err != nil {
 			warn("iam: trust policy of role %s: %v", name, err)

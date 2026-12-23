@@ -49,17 +49,28 @@ rootpath analyze web-01.json aws.json            # IAM users and roles that reac
 ```
 
 `collect-aws` makes only read-only calls: `sts:GetCallerIdentity`,
-`iam:GetAccountAuthorizationDetails`, `ec2:DescribeRegions` and `ec2:DescribeInstances`. The AWS
-managed `SecurityAudit` policy allows all of them. It finds:
+`iam:GetAccountAuthorizationDetails`, `organizations:DescribeOrganization`, `ec2:DescribeRegions`
+and `ec2:DescribeInstances`. The AWS managed `SecurityAudit` policy allows all of them. It finds:
 
 - users and roles whose policies, their groups' included, allow every action on every resource
   (AWS admin);
 - who may assume each role, from its trust policy and, when that trusts the whole account, from
   the caller's own `sts:AssumeRole` permissions;
-- EC2 instances and the role their instance profile gives to code running on them.
+- EC2 instances and the role their instance profile gives to code running on them;
+- known IAM escalations:
 
-Conditions, permissions boundaries and Deny statements that may block a step make it "possible",
-not confirmed. It reads no access keys, passwords or instance user data.
+| Permission | Step | ATT&CK |
+|---|---|---|
+| `iam:Attach/Put{User,Group,Role}Policy` on itself or its group, `iam:CreatePolicyVersion` on its own policy | itself → AWS admin | T1098.003 |
+| `iam:CreateAccessKey` on another user | → that user | T1098.001 |
+| `iam:CreateLoginProfile` or `iam:UpdateLoginProfile` on another user | → that user | T1098.001 |
+| `iam:UpdateAssumeRolePolicy` on a role | → that role | T1098.003 |
+| `iam:PassRole` with `ec2:RunInstances`, or with `lambda:CreateFunction` and `lambda:InvokeFunction` | → a role trusting EC2 or Lambda | T1078.004 |
+
+A permissions boundary that does not allow a step removes it. Conditions, Deny statements and a
+boundary whose document was not returned make a step "possible", not confirmed. Service control
+policies cannot be read from a member account, so in an AWS Organization every step that relies on
+IAM permissions is "possible". It reads no access keys, passwords or instance user data.
 
 Load a host's scan with its account's and the host is joined to its EC2 instance: `collect` reads
 the instance ID from cloud-init's cache or the DMI asset tag, without asking the network. Any local
@@ -127,9 +138,9 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
   the network is not checked, and an encrypted key counts as needing a manual check.
 - AWS: one account at a time. Roles trusted by other accounts, federated (SAML, OIDC) principals
   and `NotPrincipal` print a warning and are not modelled. Service control policies and
-  resource policies are not read, permissions boundaries are not evaluated, and policy variables
-  such as `${aws:username}` are compared as plain text. Escalation through IAM permissions such as
-  `iam:PassRole` is not modelled yet.
+  resource policies are not read, and policy variables such as `${aws:username}` are compared as
+  plain text. Only the escalations in the table above are modelled, and `iam:PassRole` grants
+  limited to one region or function name are missed.
 - A host is linked to its instance by the ID in its own files. Live firewall rules are not read,
   only rules saved in `/etc/iptables/rules.v4`, `/etc/sysconfig/iptables` and `/etc/nftables.conf`.
 - "Confirmed" means the configuration allows it. The tool does not try it.

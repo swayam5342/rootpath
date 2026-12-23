@@ -162,8 +162,9 @@ func match(pattern, s string) bool {
 // verdict is whether a set of policies allows one request.
 type verdict struct {
 	allowed  bool
-	possible bool   // a condition may block it
+	possible bool   // something may block it
 	source   string // the policy that allows it
+	note     string // what may block it, as "; ..." to add to an edge's Why
 }
 
 // evaluate applies IAM's rules to one action on one resource: an explicit
@@ -189,10 +190,12 @@ func evaluate(docs []Doc, action, resource string) verdict {
 		}
 	}
 	switch {
+	case sure != "" && denyMaybe:
+		return verdict{allowed: true, possible: true, source: sure, note: "; a Deny with a condition may block it"}
 	case sure != "":
-		return verdict{true, denyMaybe, sure}
+		return verdict{allowed: true, source: sure}
 	case maybe != "":
-		return verdict{true, true, maybe}
+		return verdict{allowed: true, possible: true, source: maybe, note: "; only under the conditions in that policy"}
 	}
 	return verdict{}
 }
@@ -212,10 +215,15 @@ func adminVerdict(docs []Doc) verdict {
 			case s.Effect == "Deny":
 				deny = true
 			case s.Effect == "Allow" && all && (v.source == "" || v.possible && !s.conditional()):
-				v = verdict{true, s.conditional(), d.Source}
+				v = verdict{allowed: true, possible: s.conditional(), source: d.Source}
 			}
 		}
 	}
-	v.possible = v.possible || v.allowed && deny
+	switch {
+	case v.possible:
+		v.note = "; only under the conditions in that policy"
+	case v.allowed && deny:
+		v.possible, v.note = true, "; a Deny statement may limit it"
+	}
 	return v
 }

@@ -7,6 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.357.0
 	github.com/aws/aws-sdk-go-v2/service/iam v1.72.3
+	github.com/aws/aws-sdk-go-v2/service/organizations v1.66.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
 )
 

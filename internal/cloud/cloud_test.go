@@ -18,6 +18,8 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+	"github.com/aws/aws-sdk-go-v2/service/organizations"
+	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"github.com/swayam5342/rootpath/internal/graph"
@@ -248,6 +250,142 @@ func (f fakeIAM) GetAccountAuthorizationDetails(_ context.Context, in *iam.GetAc
 	return f.pages[1], nil
 }
 
+// fakeOrg answers DescribeOrganization: master "" means not in an organization.
+type fakeOrg struct {
+	master string
+	err    error
+}
+
+func (f fakeOrg) DescribeOrganization(context.Context, *organizations.DescribeOrganizationInput, ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error) {
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case f.master == "":
+		return nil, &orgtypes.AWSOrganizationsNotInUseException{}
+	}
+	return &organizations.DescribeOrganizationOutput{Organization: &orgtypes.Organization{MasterAccountId: aws.String(f.master)}}, nil
+}
+
+func TestReadOrganization(t *testing.T) {
+	tests := []struct {
+		name  string
+		org   fakeOrg
+		inOrg bool
+		warns int
+	}{
+		{"no organization", fakeOrg{}, false, 0},
+		{"management account", fakeOrg{master: acct}, false, 0},
+		{"member account", fakeOrg{master: "222222222222"}, true, 0},
+		{"access denied", fakeOrg{err: errors.New("AccessDeniedException")}, true, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Clients{STS: fakeSTS{}, Org: tt.org, Region: "eu-west-1", EC2: func(r string) EC2API { return fakeEC2{"none"} },
+				IAM: fakeIAM{pages: []*iam.GetAccountAuthorizationDetailsOutput{{}}}}
+			a, warnings, err := Read(context.Background(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// fakeEC2{"none"} fails to list instances in both regions
+			if a.InOrg != tt.inOrg || len(warnings) != tt.warns+2 {
+				t.Fatalf("inOrg=%v warnings=%v", a.InOrg, warnings)
+			}
+		})
+	}
+}
+
+// TestEscalations gives each user one escalation and checks where it leads.
+func TestEscalations(t *testing.T) {
+	allow := func(action, resource string) string {
+		return `{"Statement":{"Effect":"Allow","Action":"` + action + `","Resource":"` + resource + `"}}`
+	}
+	trust := func(service string) Policy {
+		return policy(t, `{"Statement":{"Effect":"Allow","Principal":{"Service":"`+service+`"},"Action":"sts:AssumeRole"}}`)
+	}
+	onlyS3 := policy(t, allow("s3:*", "*"))
+	user := func(name string, docs ...string) Principal {
+		p := Principal{Kind: graph.IAMUser, Name: name, ARN: arn("user", name)}
+		for _, d := range docs {
+			p.Policies = append(p.Policies, Doc{"inline policy of " + name, policy(t, d)})
+		}
+		return p
+	}
+	grp := arn("group", "devs")
+	custom := arn("policy", "frank-policy")
+	frank := user("frank", allow("iam:CreatePolicyVersion", custom))
+	frank.Managed = []string{custom}
+	grace := user("grace", allow("iam:PutGroupPolicy", grp))
+	grace.Groups = []string{grp}
+	boxed := user("boxed", allow("iam:AttachUserPolicy", arn("user", "boxed")))
+	boxed.Boundary, boxed.BoundaryPolicy = arn("policy", "only-s3"), &onlyS3
+
+	a := Account{ID: acct, Principals: []Principal{
+		user("alice", adminDoc),
+		user("eve", allow("iam:AttachUserPolicy", arn("user", "eve"))),
+		frank, grace, boxed,
+		user("heidi", allow("iam:CreateAccessKey", arn("user", "alice"))),
+		user("ivan", allow("iam:UpdateAssumeRolePolicy", arn("role", "deploy"))),
+		user("judy", allow("iam:PassRole", "*"), allow("ec2:RunInstances", "*")),
+		user("mallory", allow("iam:PassRole", arn("role", "fn")), allow("lambda:*", "*")),
+		user("oscar", allow("iam:PassRole", "*")), // PassRole alone starts nothing
+		user("peggy", allow("iam:CreateLoginProfile", arn("user", "alice"))),
+		{Kind: graph.IAMRole, Name: "deploy", ARN: arn("role", "deploy"), Policies: []Doc{{"admin", policy(t, adminDoc)}}},
+		{Kind: graph.IAMRole, Name: "web", ARN: arn("role", "web"), Trust: trust("ec2.amazonaws.com"), Profiles: []string{arn("instance-profile", "web")}},
+		{Kind: graph.IAMRole, Name: "fn", ARN: arn("role", "fn"), Trust: trust("lambda.amazonaws.com")},
+	}}
+	g := graph.New()
+	Build(a, g)
+	id := func(k graph.Kind, name string) string { return graph.ID(k, acct, name) }
+	tests := []struct {
+		from, typ, to string
+		cost          int // 0 means no such edge
+	}{
+		{"eve", "CanEditOwnPolicy", id(graph.AWSAdmin, "admin"), 1},
+		{"frank", "CanEditOwnPolicy", id(graph.AWSAdmin, "admin"), 1},
+		{"grace", "CanEditOwnPolicy", id(graph.AWSAdmin, "admin"), 1},
+		{"boxed", "CanEditOwnPolicy", id(graph.AWSAdmin, "admin"), 0}, // its boundary allows only S3
+		{"heidi", "CanCreateKey", id(graph.IAMUser, "alice"), 1},
+		{"ivan", "CanEditTrust", id(graph.IAMRole, "deploy"), 1},
+		{"judy", "CanPassRole", id(graph.IAMRole, "web"), 1},
+		{"judy", "CanPassRole", id(graph.IAMRole, "fn"), 0}, // no Lambda rights
+		{"mallory", "CanPassRole", id(graph.IAMRole, "fn"), 1},
+		{"oscar", "CanPassRole", id(graph.IAMRole, "web"), 0},
+		{"peggy", "CanSetPassword", id(graph.IAMUser, "alice"), 11},   // only if alice has no password yet
+		{"alice", "CanEditOwnPolicy", id(graph.AWSAdmin, "admin"), 0}, // already admin
+	}
+	for _, tt := range tests {
+		found := 0
+		for _, e := range g.Edges() {
+			if e.From == id(graph.IAMUser, tt.from) && e.To == tt.to && e.Type == tt.typ {
+				found = e.Cost
+				if e.Cost == 1 && e.Possible || e.Why == "" || e.Fix == "" {
+					t.Errorf("%s: bad edge %+v", tt.from, e)
+				}
+			}
+		}
+		if found != tt.cost {
+			t.Errorf("%s %s -> %s: cost %d, want %d", tt.from, tt.typ, tt.to, found, tt.cost)
+		}
+	}
+	if _, cost, ok := g.ShortestPath(id(graph.IAMUser, "heidi"), id(graph.AWSAdmin, "admin")); !ok || cost != 1 {
+		t.Errorf("heidi should reach admin through alice's new key, cost 1; got %v %d", ok, cost)
+	}
+}
+
+func TestOrganizationMakesStepsPossible(t *testing.T) {
+	a := testAccount(t)
+	a.InOrg = true
+	g := graph.New()
+	Build(a, g)
+	path, cost, ok := g.ShortestPath(graph.ID(graph.IAMUser, acct, "alice"), graph.ID(graph.AWSAdmin, acct, "admin"))
+	if !ok || cost != costPossible || !strings.Contains(path[0].Why, "service control policies") {
+		t.Fatalf("ok=%v cost=%d path=%v", ok, cost, path)
+	}
+	if _, cost, _ := g.ShortestPath(graph.ID(graph.EC2, acct, "i-1"), graph.ID(graph.IAMRole, acct, "web")); cost != costEasy {
+		t.Fatalf("an instance's role needs no IAM permission, so SCPs do not change it; cost %d", cost)
+	}
+}
+
 type fakeEC2 struct{ region string }
 
 func (fakeEC2) DescribeRegions(context.Context, *ec2.DescribeRegionsInput, ...func(*ec2.Options)) (*ec2.DescribeRegionsOutput, error) {
@@ -284,6 +422,7 @@ func TestRead(t *testing.T) {
 				Policies: []iamtypes.ManagedPolicyDetail{{PolicyName: aws.String("AdministratorAccess"), Arn: aws.String(adminARN),
 					PolicyVersionList: []iamtypes.PolicyVersion{{IsDefaultVersion: false, Document: enc(`{"Statement":[]}`)}, {IsDefaultVersion: true, Document: enc(adminDoc)}}}}},
 		}},
+		Org:    fakeOrg{},
 		EC2:    func(r string) EC2API { return fakeEC2{r} },
 		Region: "eu-west-1",
 	}
@@ -312,7 +451,7 @@ func TestRead(t *testing.T) {
 
 // TestCallsAreReadOnly fails if a call that could change the account is added.
 func TestCallsAreReadOnly(t *testing.T) {
-	for _, api := range []reflect.Type{reflect.TypeFor[STSAPI](), reflect.TypeFor[IAMAPI](), reflect.TypeFor[EC2API]()} {
+	for _, api := range []reflect.Type{reflect.TypeFor[STSAPI](), reflect.TypeFor[IAMAPI](), reflect.TypeFor[OrganizationsAPI](), reflect.TypeFor[EC2API]()} {
 		for i := range api.NumMethod() {
 			name := api.Method(i).Name
 			if !strings.HasPrefix(name, "Get") && !strings.HasPrefix(name, "List") && !strings.HasPrefix(name, "Describe") {
