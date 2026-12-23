@@ -100,16 +100,61 @@ func TestSudoWritableScript(t *testing.T) {
 	if err := os.Chmod(script, 0o777); err != nil { // avoid umask
 		t.Fatal(err)
 	}
+	h.addSudoRule(sudoRule{principal: "dev", target: "root", command: "/backup.sh", noPasswd: true, pinned: true})
+	if _, _, ok := h.toRoot("dev"); ok {
+		t.Fatal("a digest-pinned script cannot be edited usefully")
+	}
 	h.addSudoRule(sudoRule{principal: "dev", target: "root", command: "/backup.sh", noPasswd: true})
 	if _, _, ok := h.toRoot("dev"); !ok {
 		t.Fatal("writable script not detected")
 	}
 }
 
-func TestAliasesAreReportedNotIgnored(t *testing.T) {
-	h := newHost(t, "User_Alias ADMINS = dev\nADMINS ALL=(ALL) ALL\n")
-	if len(h.Warnings) != 2 {
-		t.Fatalf("want 2 warnings, got %v", h.Warnings)
+func TestSudoAliases(t *testing.T) {
+	tests := []struct {
+		name, sudoers string
+		user          string
+		reach         bool
+		cost          int
+		warnings      int
+	}{
+		{"user alias", "User_Alias ADMINS = dev\nADMINS ALL=(ALL) NOPASSWD: ALL", "dev", true, costEasy, 0},
+		{"nested user alias", "User_Alias A = dev\nUser_Alias B = A, guest\nB ALL=(ALL) NOPASSWD: ALL", "dev", true, costEasy, 0},
+		{"group in user alias", "User_Alias OPS = %admins\nOPS ALL=(ALL) NOPASSWD: ALL", "ops", true, costEasy, 0},
+		{"two aliases on one line", "User_Alias X = guest : Y = dev\nY ALL=(ALL) NOPASSWD: ALL", "dev", true, costEasy, 0},
+		{"used before defined", "ADMINS ALL=(ALL) NOPASSWD: ALL\nUser_Alias ADMINS = dev", "dev", true, costEasy, 0},
+		{"host alias, this host", "Host_Alias WEB = web-01, web-02\ndev WEB=(ALL) NOPASSWD: ALL", "dev", true, costEasy, 0},
+		{"host alias, other host", "Host_Alias DB = db-01\ndev DB=(ALL) NOPASSWD: ALL", "dev", false, 0, 1},
+		{"host excluded", "dev ALL, !web-01=(ALL) NOPASSWD: ALL", "dev", false, 0, 1},
+		{"runas alias", "Runas_Alias OP = ops\ndev ALL=(OP) NOPASSWD: /usr/bin/vim\n%admins ALL=(ALL) NOPASSWD: ALL", "dev", true, 2, 0},
+		{"command alias", "Cmnd_Alias EDIT = /usr/bin/vim, /bin/ls\ndev ALL=NOPASSWD: EDIT", "dev", true, costEasy, 0},
+		{"harmless command alias", "Cmnd_Alias LS = /bin/ls\ndev ALL=NOPASSWD: LS", "dev", false, 0, 0},
+		{"negated command alias", "Cmnd_Alias SU = /bin/su\ndev ALL=NOPASSWD: ALL, !SU", "dev", true, costEasy + costPossible, 0},
+		{"undefined alias", "NOBODY ALL=(ALL) NOPASSWD: ALL", "dev", false, 0, 1},
+		{"alias loop", "User_Alias A = B\nUser_Alias B = A\nA ALL=(ALL) NOPASSWD: ALL", "dev", false, 0, 1},
+		{"negated user warns", "dev, !guest ALL=(ALL) NOPASSWD: ALL", "dev", true, costEasy, 1},
+		{"digest in command alias", "Cmnd_Alias D = /bin/ls, sha224:0GomF8mNN3wlDt1HD9XldjJ3SNgpFdbjO1+NsQ== /usr/bin/vim\ndev ALL=NOPASSWD: D", "dev", true, costEasy, 0},
+		{"digest in rule", "dev ALL=NOPASSWD: sha256:YWJj /usr/bin/vim", "dev", true, costEasy, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHost(t, tt.sudoers+"\n")
+			_, cost, ok := h.toRoot(tt.user)
+			if ok != tt.reach || cost != tt.cost || len(h.Warnings) != tt.warnings {
+				t.Fatalf("reach=%v cost=%d warnings=%v, want %v %d %d", ok, cost, h.Warnings, tt.reach, tt.cost, tt.warnings)
+			}
+		})
+	}
+}
+
+func TestSudoAliasAcrossFiles(t *testing.T) {
+	root := newHost(t, "User_Alias ADMINS = dev\n").Root
+	must(t, os.MkdirAll(filepath.Join(root, "etc", "sudoers.d"), 0o755))
+	must(t, os.WriteFile(filepath.Join(root, "etc", "sudoers.d", "admins"), []byte("ADMINS ALL=(ALL) NOPASSWD: ALL\n"), 0o644))
+	h := &Host{Name: "web-01", Root: root, G: graph.New()}
+	must(t, h.Run())
+	if _, _, ok := h.toRoot("dev"); !ok {
+		t.Fatalf("alias from /etc/sudoers not applied in sudoers.d; warnings %v", h.Warnings)
 	}
 }
 

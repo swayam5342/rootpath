@@ -35,8 +35,10 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
 
 ## Known limits
 
-- Sudoers aliases, custom includes and numeric (`#uid`) entries are not supported. Aliases and
-  custom includes print a warning; `#uid` entries are read as comments.
+- Sudoers custom includes and numeric (`#uid`) entries are not supported. Custom includes print a
+  warning; `#uid` entries are read as comments. A negated user such as `!bob` prints a warning
+  and is not modelled. Rules with several host parts (`a = … : b = …`) and folder commands such as
+  `/usr/bin/` are not modelled either.
 - Sudo's "last matching rule wins" order is not modelled, so a later, stricter rule is missed.
 - Only local accounts are read, not LDAP or SSSD.
 - The SUID check does not look at `nosuid` mounts, file capabilities or ACLs.
