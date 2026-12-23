@@ -3,3 +3,5 @@ www-data:x:33:
 dev:x:1001:
 ops:x:1002:
 admins:x:2000:ops
+intern:x:1003:
+docker:x:998:www-data

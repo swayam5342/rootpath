@@ -11,13 +11,19 @@ Only run it on systems you own or have written permission to test.
 go test ./...
 go build -o rootpath .
 
-./rootpath -root testdata/lab -host web-01 -from dev   # demo host, safe to run
+./rootpath -root testdata/lab -host web-01 -from dev     # demo host, safe to run
+./rootpath -root testdata/lab -host web-01 -from intern  # readable SSH key, then sudo
 sudo ./rootpath                                        # this machine, every user
 sudo ./rootpath -format dot | dot -Tsvg > graph.svg    # needs Graphviz
 sudo ./rootpath -format json > graph.json
 ```
 
 It works without sudo, but it then cannot read sudoers and will warn you.
+
+The demo host in `testdata/lab` has a case for every check. Git cannot store SUID bits,
+world-writable modes or file owners, so a fresh checkout shows the sudo, SSH and Docker paths,
+plus warnings about unknown UIDs: the files belong to you, not to a lab account. `go test` copies
+the lab, sets up what git cannot hold, and checks that every check finds its path.
 
 ## Layout
 
@@ -30,6 +36,8 @@ It works without sudo, but it then cannot read sudoers and will warn you.
 | `internal/collect/docker.go` | Docker socket and group check |
 | `internal/collect/cron.go` | Writable cron job check |
 | `internal/collect/ssh.go` | Readable SSH private key check |
+| `testdata/lab` | Demo host with a case for every check |
+| `.github/workflows/ci.yml` | gofmt, vet, tests and the demo on every push |
 
 To add a check, write a `func(*Host) error` and add it to `Checks`.
 

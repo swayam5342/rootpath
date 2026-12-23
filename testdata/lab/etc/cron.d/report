@@ -1,0 +1,2 @@
+# Builds the nightly report as www-data.
+0 2 * * * www-data /opt/report/run.sh
