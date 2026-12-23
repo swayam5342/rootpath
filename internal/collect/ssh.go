@@ -19,13 +19,8 @@ import (
 	"strings"
 
 	"github.com/swayam5342/rootpath/internal/graph"
+	"github.com/swayam5342/rootpath/internal/scan"
 )
-
-// authKey is one line of an authorized_keys file: a key that logs in as user.
-type authKey struct {
-	fp, user, source string
-	restricted       bool // options such as from= or command= limit the login
-}
 
 // perm is the mode and owner of a file or folder.
 type perm struct {
@@ -38,11 +33,12 @@ var sshPublicFiles = map[string]bool{
 	"authorized_keys": true, "authorized_keys2": true, "known_hosts": true, "known_hosts.old": true, "config": true,
 }
 
-// checkSSH finds private keys that others can read, and the accounts whose
+// checkSSH finds private keys, who can read them, and the accounts whose
 // authorized_keys accept them. Keys are read only to compute a fingerprint:
-// nothing but the path and fingerprint is kept.
+// nothing but the path and fingerprint is kept. Keys and logins are also
+// saved in h.Keys and h.Logins, so analyze can link hosts.
 func checkSSH(h *Host) error {
-	opens := map[string][]authKey{} // fingerprint -> logins it allows
+	opens := map[string][]scan.Login{} // fingerprint -> logins it allows
 	var keys []string
 	seen := map[string]bool{}
 	for _, u := range h.users {
@@ -65,8 +61,9 @@ func checkSSH(h *Host) error {
 				h.warn("ssh: %s", w)
 			}
 			for _, a := range found {
-				opens[a.fp] = append(opens[a.fp], a)
+				opens[a.Fingerprint] = append(opens[a.Fingerprint], a)
 			}
+			h.Logins = append(h.Logins, found...)
 		}
 		if seen[dir] { // accounts can share a home
 			continue
@@ -93,7 +90,7 @@ func checkSSH(h *Host) error {
 }
 
 // readSSHKey reads one candidate file and the folders above it.
-func (h *Host) readSSHKey(path string, opens map[string][]authKey) {
+func (h *Host) readSSHKey(path string, opens map[string][]scan.Login) {
 	data, err := os.ReadFile(h.path(path))
 	if err != nil {
 		h.warn("ssh: cannot read %s; run as root to include it", path)
@@ -133,17 +130,16 @@ func (h *Host) readSSHKey(path string, opens map[string][]authKey) {
 }
 
 // addSSHKey links whoever can read a key to the accounts it logs in to. It
-// takes modes and owners, not files, so tests need no chown.
-func (h *Host) addSSHKey(path, fp string, encrypted bool, key perm, dirs []perm, opens map[string][]authKey) {
-	logins := opens[fp]
-	if len(logins) == 0 {
-		return // shortcut: a key for another host is dropped, until v2 links hosts by fingerprint.
-	}
-	ids, names := h.keyReaders(path, key, dirs)
-	if len(ids) == 0 {
-		return
-	}
+// takes modes and owners, not files, so tests need no chown. Every key is
+// kept, even one that opens nothing here: it may open another host.
+func (h *Host) addSSHKey(path, fp string, encrypted bool, key perm, dirs []perm, opens map[string][]scan.Login) {
+	h.Keys = append(h.Keys, scan.Key{Path: path, Fingerprint: fp, Encrypted: encrypted})
 	file := h.G.AddNode(graph.File, h.Name, path)
+	// Root reads every file. That adds nothing on this host, but root here may
+	// hold the way into another one.
+	h.edge(graph.Edge{From: h.userID("root"), To: file, Type: "CanRead", Cost: costFree, Technique: "T1552.004",
+		Why: "root can read every file, including private key " + path + " (" + fp + ")"})
+	ids, names := h.keyReaders(path, key, dirs)
 	for i, from := range ids {
 		e := graph.Edge{From: from, To: file, Type: "CanRead", Cost: costFree, Technique: "T1552.004",
 			Why: names[i] + " can read private key " + path + " (" + fp + ")"}
@@ -152,16 +148,16 @@ func (h *Host) addSSHKey(path, fp string, encrypted bool, key perm, dirs []perm,
 		}
 		h.edge(e)
 	}
-	for _, a := range logins {
-		why := "the key is in " + a.source
+	for _, a := range opens[fp] {
+		why := "the key is in " + a.Source
 		if encrypted {
 			why += "; it needs its passphrase"
 		}
-		if a.restricted {
+		if a.Restricted {
 			why += "; options on that line restrict it"
 		}
-		h.edge(graph.Edge{From: file, To: h.userID(a.user), Type: "LogsInAs", Cost: costEasy,
-			Possible: encrypted || a.restricted, Why: why, Fix: "Remove " + fp + " from " + a.source,
+		h.edge(graph.Edge{From: file, To: h.userID(a.User), Type: "LogsInAs", Cost: costEasy,
+			Possible: encrypted || a.Restricted, Why: why, Fix: "Remove " + fp + " from " + a.Source,
 			Technique: "T1021.004"})
 	}
 }
@@ -199,7 +195,7 @@ func (h *Host) keyReaders(path string, key perm, dirs []perm) (ids, names []stri
 }
 
 // parseAuthorizedKeys reads "[options] type base64 [comment]" lines.
-func parseAuthorizedKeys(text, user, source string) (keys []authKey, warnings []string) {
+func parseAuthorizedKeys(text, user, source string) (keys []scan.Login, warnings []string) {
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -218,7 +214,7 @@ func parseAuthorizedKeys(text, user, source string) (keys []authKey, warnings []
 			warnings = append(warnings, source+": skipped a line that is not a key")
 			continue
 		}
-		keys = append(keys, authKey{fingerprint(blob), user, source, i > 0})
+		keys = append(keys, scan.Login{User: user, Fingerprint: fingerprint(blob), Source: source, Restricted: i > 0})
 	}
 	return keys, warnings
 }

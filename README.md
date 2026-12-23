@@ -31,6 +31,16 @@ sudo ./rootpath collect > web-01.json            # on each host; -root and -host
 ./rootpath ui *.json                             # explorer at http://127.0.0.1:7474
 ```
 
+Hosts are linked by SSH keys: when a private key on one host has the same fingerprint as an
+`authorized_keys` line on another, whoever can read the key can log in there. Try it with the two
+demo hosts, where anyone on web-01 can read a key that opens `deploy` on db-01:
+
+```sh
+./rootpath collect -root testdata/lab -host web-01 > web-01.json
+./rootpath collect -root testdata/lab-db -host db-01 > db-01.json
+./rootpath analyze -from web-01/intern web-01.json db-01.json   # 4 steps, cost 2, ends on db-01
+```
+
 A scan file holds account names, groups, file paths and key fingerprints, never key contents.
 It is still a map of how to attack the host, so keep it private.
 
@@ -58,6 +68,7 @@ the lab, sets up what git cannot hold, and checks that every check finds its pat
 | `internal/collect/cron.go` | Writable cron job check |
 | `internal/collect/ssh.go` | Readable SSH private key check |
 | `testdata/lab` | Demo host with a case for every check |
+| `testdata/lab-db` | Second demo host, reached from the first by an SSH key |
 | `.github/workflows/ci.yml` | gofmt, vet, tests and the demo on every push |
 
 To add a check, write a `func(*Host) error` and add it to `Checks`.
@@ -76,6 +87,7 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
   program's own folder is checked, not the folders above it.
 - The SSH check looks for keys only in each account's `~/.ssh`. It does not read `sshd_config`, so
   a key in `authorized_keys` counts even if, for example, `PermitRootLogin no` blocks it.
-  Encrypted PEM and DSA keys print a warning, and a key that opens no account on this host is
-  not reported yet.
+  Encrypted PEM and DSA keys print a warning.
+- Hosts are linked only by SSH keys found in scan files. Whether one host can reach another over
+  the network is not checked, and an encrypted key counts as needing a manual check.
 - "Confirmed" means the configuration allows it. The tool does not try it.

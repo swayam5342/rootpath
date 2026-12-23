@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/swayam5342/rootpath/internal/graph"
+	"github.com/swayam5342/rootpath/internal/scan"
 )
 
 // labModes are what git cannot store: it keeps only the executable bit.
@@ -17,12 +19,12 @@ var labModes = map[string]os.FileMode{
 	"usr/local/bin/find": os.ModeSetuid | 0o755, // SUID root
 }
 
-// copyLab copies testdata/lab into a temp folder with plain 755 and 644
+// copyLab copies a lab in testdata into a temp folder with plain 755 and 644
 // modes, so results do not depend on the checkout: WSL's /mnt/c shows every
 // file as 777.
-func copyLab(t *testing.T) string {
+func copyLab(t *testing.T, name string) string {
 	t.Helper()
-	src := filepath.Join("..", "..", "testdata", "lab")
+	src := filepath.Join("..", "..", "testdata", name)
 	dst := t.TempDir()
 	must(t, filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -82,7 +84,7 @@ func hasEdge(g *graph.Graph, typ, from, to string) bool {
 // TestLabCoversEveryCheck fails when a check is added to Checks without a
 // matching case in the lab.
 func TestLabCoversEveryCheck(t *testing.T) {
-	root := copyLab(t)
+	root := copyLab(t, "lab")
 	setUpLab(t, root)
 	h := &Host{Name: "web-01", Root: root, G: graph.New()}
 	must(t, h.Run())
@@ -117,7 +119,7 @@ func TestLabCoversEveryCheck(t *testing.T) {
 
 // TestLabDemo pins the README demos, run on the lab as checked out.
 func TestLabDemo(t *testing.T) {
-	h := &Host{Name: "web-01", Root: copyLab(t), G: graph.New()}
+	h := &Host{Name: "web-01", Root: copyLab(t, "lab"), G: graph.New()}
 	must(t, h.Run())
 	tests := []struct {
 		user        string
@@ -130,5 +132,30 @@ func TestLabDemo(t *testing.T) {
 		if path, cost, ok := h.toRoot(tt.user); !ok || len(path) != tt.steps || cost != tt.cost {
 			t.Errorf("%s: %d steps, cost %d, found %v; want %d steps, cost %d", tt.user, len(path), cost, ok, tt.steps, tt.cost)
 		}
+	}
+}
+
+// TestLabLinksHosts pins the README's many-host demo: dev's key on web-01,
+// which anyone can read, opens deploy on db-01, who may sudo anything.
+func TestLabLinksHosts(t *testing.T) {
+	dir := t.TempDir()
+	var files []string
+	for _, lab := range []struct{ name, host string }{{"lab", "web-01"}, {"lab-db", "db-01"}} {
+		h := &Host{Name: lab.host, Root: copyLab(t, lab.name), G: graph.New()}
+		must(t, h.Run())
+		var buf bytes.Buffer
+		must(t, scan.Write(&buf, scan.File{Host: h.Name, Warnings: h.Warnings, Nodes: h.G.Nodes(), Edges: h.G.Edges(), Keys: h.Keys, Logins: h.Logins}))
+		p := filepath.Join(dir, lab.host+".json")
+		must(t, os.WriteFile(p, buf.Bytes(), 0o644))
+		files = append(files, p)
+	}
+	g, _, err := scan.Load(files)
+	must(t, err)
+	path, cost, ok := g.CheapestPath(graph.ID(graph.User, "web-01", "intern"), g.Roots())
+	if !ok || cost != 2 || len(path) != 4 || path[len(path)-1].To != graph.ID(graph.User, "db-01", "root") {
+		t.Fatalf("ok=%v cost=%d path=%v", ok, cost, path)
+	}
+	if link := path[2]; link.Type != "LogsInAs" || link.To != graph.ID(graph.User, "db-01", "deploy") {
+		t.Fatalf("link=%+v", link)
 	}
 }

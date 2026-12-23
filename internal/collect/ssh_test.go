@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/swayam5342/rootpath/internal/graph"
+	"github.com/swayam5342/rootpath/internal/scan"
 )
 
 // ed25519Wire builds the public key blob by hand, apart from sshPublicKey.
@@ -95,7 +96,7 @@ func TestParseAuthorizedKeys(t *testing.T) {
 		"not a key\n"
 	keys, warnings := parseAuthorizedKeys(text, "root", "/root/.ssh/authorized_keys")
 	want := fingerprint(ed25519Wire(pub))
-	if len(keys) != 2 || len(warnings) != 1 || keys[0].fp != want || keys[0].restricted || !keys[1].restricted {
+	if len(keys) != 2 || len(warnings) != 1 || keys[0].Fingerprint != want || keys[0].Restricted || !keys[1].Restricted || keys[0].User != "root" {
 		t.Fatalf("keys=%+v warnings=%v", keys, warnings)
 	}
 }
@@ -123,13 +124,30 @@ func TestSSHKeyReaders(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHost(t, "")
-			opens := map[string][]authKey{"SHA256:x": {{"SHA256:x", "root", "/root/.ssh/authorized_keys", tt.restricted}}}
+			opens := map[string][]scan.Login{"SHA256:x": {{User: "root", Fingerprint: "SHA256:x", Source: "/root/.ssh/authorized_keys", Restricted: tt.restricted}}}
 			h.addSSHKey("/home/dev/.ssh/id_ed25519", "SHA256:x", tt.encrypted, tt.key, tt.dirs, opens)
 			_, cost, ok := h.toRoot(tt.user)
 			if ok != tt.reach || cost != tt.cost {
 				t.Fatalf("reach=%v cost=%d, want %v %d", ok, cost, tt.reach, tt.cost)
 			}
 		})
+	}
+}
+
+// A key that opens nothing here is kept, with its readers and root, so
+// analyze can link it to another host.
+func TestSSHKeyForAnotherHost(t *testing.T) {
+	h := newHost(t, "")
+	h.addSSHKey("/home/dev/.ssh/id_ed25519", "SHA256:x", false, perm{0o644, 1001, 1001}, []perm{{os.ModeDir | 0o755, 0, 0}}, nil)
+	file := graph.ID(graph.File, h.Name, "/home/dev/.ssh/id_ed25519")
+	if len(h.Keys) != 1 || h.Keys[0].Fingerprint != "SHA256:x" || h.Keys[0].Path != "/home/dev/.ssh/id_ed25519" {
+		t.Fatalf("keys=%+v", h.Keys)
+	}
+	if !hasEdge(h.G, "CanRead", h.groupID(everyone), file) || !hasEdge(h.G, "CanRead", h.userID("root"), file) {
+		t.Fatalf("readers missing: %v", h.G.Edges())
+	}
+	if _, _, ok := h.toRoot("guest"); ok {
+		t.Fatal("a key that opens nothing here must not reach root here")
 	}
 }
 

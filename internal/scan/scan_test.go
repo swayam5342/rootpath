@@ -23,11 +23,17 @@ func hostGraph(t *testing.T, host string) *graph.Graph {
 
 func save(t *testing.T, dir, host string, g *graph.Graph) string {
 	t.Helper()
+	return saveFile(t, dir, File{Host: host, Warnings: []string{"sudo: test warning"}, Nodes: g.Nodes(), Edges: g.Edges()})
+}
+
+func saveFile(t *testing.T, dir string, f File) string {
+	t.Helper()
 	var buf bytes.Buffer
-	if err := Write(&buf, host, g, []string{"sudo: test warning"}, time.Unix(0, 0)); err != nil {
+	f.Collected = time.Unix(0, 0)
+	if err := Write(&buf, f); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(dir, host+".json")
+	p := filepath.Join(dir, f.Host+".json")
 	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +58,54 @@ func TestRoundTripAndMerge(t *testing.T) {
 	}
 }
 
+// web-01 holds a key that everyone can read; db-01's dev accepts it and may sudo.
+func TestLinkHostsBySSHKey(t *testing.T) {
+	const key, fp = "/home/dev/.ssh/id_ed25519", "SHA256:x"
+	tests := []struct {
+		name                  string
+		encrypted, restricted bool
+		cost                  int
+	}{
+		{"plain", false, false, 2},
+		{"passphrase", true, false, 12},
+		{"restricted line", false, true, 12},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			web := graph.New()
+			intern, file := web.AddNode(graph.User, "web-01", "intern"), web.AddNode(graph.File, "web-01", key)
+			web.AddNode(graph.User, "web-01", "dev")
+			if err := web.AddEdge(graph.Edge{From: intern, To: file, Type: "CanRead", Why: "test"}); err != nil {
+				t.Fatal(err)
+			}
+			a := saveFile(t, dir, File{Host: "web-01", Nodes: web.Nodes(), Edges: web.Edges(),
+				Keys: []Key{{key, fp, tt.encrypted}},
+				// the same key opens dev on web-01 too; collect links that, so Load must not
+				Logins: []Login{{"dev", fp, "/home/dev/.ssh/authorized_keys", false}}})
+			db := hostGraph(t, "db-01")
+			b := saveFile(t, dir, File{Host: "db-01", Nodes: db.Nodes(), Edges: db.Edges(),
+				Logins: []Login{{"dev", fp, "/home/dev/.ssh/authorized_keys", tt.restricted}}})
+
+			g, warnings, err := Load([]string{a, b})
+			if err != nil || len(warnings) != 0 {
+				t.Fatalf("err=%v warnings=%v", err, warnings)
+			}
+			path, cost, ok := g.ShortestPath(intern, graph.ID(graph.User, "db-01", "root"))
+			if !ok || cost != tt.cost || len(path) != 3 {
+				t.Fatalf("ok=%v cost=%d path=%v", ok, cost, path)
+			}
+			link := path[1]
+			if link.Type != "LogsInAs" || link.Possible != (tt.encrypted || tt.restricted) || !strings.HasSuffix(link.Fix, " on db-01") {
+				t.Fatalf("link=%+v", link)
+			}
+			if len(g.Edges()) != 3 { // CanRead, the link, CanSudo: nothing back into web-01
+				t.Fatalf("edges=%v", g.Edges())
+			}
+		})
+	}
+}
+
 func TestLoadRejectsBadInput(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -66,7 +120,8 @@ func TestLoadRejectsBadInput(t *testing.T) {
 	for name, body := range map[string]string{
 		"garbage":       "not json",
 		"wrong version": `{"version": 99, "host": "x"}`,
-		"no host":       `{"version": 1}`,
+		"old version":   `{"version": 1, "host": "x"}`, // has no keys, so it could not link hosts
+		"no host":       `{"version": 2}`,
 	} {
 		if _, _, err := Load([]string{write(name+".json", body)}); err == nil {
 			t.Errorf("%s: loaded without error", name)
@@ -74,13 +129,15 @@ func TestLoadRejectsBadInput(t *testing.T) {
 	}
 
 	tests := []struct{ name, body string }{
-		{"duplicate host", `{"version":1,"host":"web-01","nodes":[],"edges":[]}`},
-		{"spoofed node id", `{"version":1,"host":"evil","nodes":[{"id":"user:web-01/root","kind":"user","host":"evil","label":"x"}]}`},
-		{"unknown kind", `{"version":1,"host":"evil","nodes":[{"id":"cloud:evil/x","kind":"cloud","host":"evil","label":"x"}]}`},
-		{"edge into another host", `{"version":1,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"}],
+		{"duplicate host", `{"version":2,"host":"web-01","nodes":[],"edges":[]}`},
+		{"spoofed node id", `{"version":2,"host":"evil","nodes":[{"id":"user:web-01/root","kind":"user","host":"evil","label":"x"}]}`},
+		{"unknown kind", `{"version":2,"host":"evil","nodes":[{"id":"cloud:evil/x","kind":"cloud","host":"evil","label":"x"}]}`},
+		{"edge into another host", `{"version":2,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"}],
 			"edges":[{"from":"user:evil/a","to":"user:web-01/root","type":"X","cost":0}]}`},
-		{"negative cost", `{"version":1,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"},
+		{"negative cost", `{"version":2,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"},
 			{"id":"user:evil/b","kind":"user","host":"evil","label":"b"}],"edges":[{"from":"user:evil/a","to":"user:evil/b","cost":-1}]}`},
+		{"key with no file node", `{"version":2,"host":"evil","keys":[{"path":"/k","fingerprint":"SHA256:x"}]}`},
+		{"login for another host's account", `{"version":2,"host":"evil","logins":[{"user":"root","fingerprint":"SHA256:x"}]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

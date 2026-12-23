@@ -86,7 +86,8 @@ func runCollect(args []string) error {
 	if err != nil {
 		return err
 	}
-	return scan.Write(os.Stdout, *host, h.G, h.Warnings, time.Now())
+	return scan.Write(os.Stdout, scan.File{Host: *host, Collected: time.Now(), Warnings: h.Warnings,
+		Nodes: h.G.Nodes(), Edges: h.G.Edges(), Keys: h.Keys, Logins: h.Logins})
 }
 
 func runAnalyze(args []string) error {

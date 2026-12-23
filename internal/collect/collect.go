@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/swayam5342/rootpath/internal/graph"
+	"github.com/swayam5342/rootpath/internal/scan"
 )
 
 // Edge costs. Tune these: they decide which path is reported first.
@@ -44,6 +45,8 @@ type Host struct {
 	Root     string
 	G        *graph.Graph
 	Warnings []string
+	Keys     []scan.Key   // private keys found, for linking hosts in analyze
+	Logins   []scan.Login // authorized_keys lines, for the same
 
 	users  []account
 	groups []group
