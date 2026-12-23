@@ -91,8 +91,7 @@ func runCollect(args []string) error {
 	if err != nil {
 		return err
 	}
-	return scan.Write(os.Stdout, scan.File{Host: *host, Collected: time.Now(), Warnings: h.Warnings,
-		Nodes: h.G.Nodes(), Edges: h.G.Edges(), Keys: h.Keys, Logins: h.Logins})
+	return scan.Write(os.Stdout, h.ScanFile(time.Now()))
 }
 
 // runCollectAWS reads an AWS account with read-only calls and prints its

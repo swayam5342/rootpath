@@ -1,12 +1,17 @@
 package cloud
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -16,7 +21,46 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"github.com/swayam5342/rootpath/internal/graph"
+	"github.com/swayam5342/rootpath/internal/scan"
 )
+
+var update = flag.Bool("update", false, "rewrite testdata/aws-lab.json")
+
+// TestLabAccountFile keeps testdata/aws-lab.json, the demo AWS scan, in step
+// with Build. web-01 runs as role web-app, which may assume deploy, which is
+// admin. To rewrite it: go test ./internal/cloud -run TestLabAccountFile -update
+func TestLabAccountFile(t *testing.T) {
+	trustEC2 := `{"Statement":{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}}`
+	trustAccount := `{"Statement":{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::` + acct + `:root"},"Action":"sts:AssumeRole"}}`
+	a := Account{
+		ID: acct,
+		Principals: []Principal{
+			{Kind: graph.IAMRole, Name: "web-app", ARN: arn("role", "web-app"), Profiles: []string{arn("instance-profile", "web-app")},
+				Trust: policy(t, trustEC2), Policies: []Doc{{"inline policy deploy-access of role web-app",
+					policy(t, `{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Resource":"`+arn("role", "deploy")+`"}}`)}}},
+			{Kind: graph.IAMRole, Name: "deploy", ARN: arn("role", "deploy"), Trust: policy(t, trustAccount),
+				Policies: []Doc{{"managed policy AdministratorAccess attached to role deploy", policy(t, adminDoc)}}},
+		},
+		Instances: []Instance{{ID: "i-0abc1234def567890", Region: "eu-west-1", Name: "web-01", State: "running", Profile: arn("instance-profile", "web-app")}},
+	}
+	g := graph.New()
+	warnings := Build(a, g)
+	var buf bytes.Buffer
+	if err := scan.Write(&buf, scan.File{Host: acct, Collected: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Warnings: warnings, Nodes: g.Nodes(), Edges: g.Edges()}); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join("..", "..", "testdata", "aws-lab.json")
+	if *update {
+		if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if want, err := os.ReadFile(p); err != nil || !bytes.Equal(want, buf.Bytes()) {
+		t.Fatalf("%s is out of date (%v); rewrite it with: go test ./internal/cloud -run TestLabAccountFile -update", p, err)
+	}
+}
 
 const acct = "111111111111"
 

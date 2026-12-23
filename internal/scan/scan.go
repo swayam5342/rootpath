@@ -14,8 +14,9 @@ import (
 	"github.com/swayam5342/rootpath/internal/graph"
 )
 
-// Version is bumped whenever the file layout changes. 2 added Keys and Logins.
-const Version = 2
+// Version is bumped whenever the file layout changes. 2 added Keys and
+// Logins, 3 added EC2.
+const Version = 3
 
 // File is what rootpath collect prints for one host.
 type File struct {
@@ -27,6 +28,15 @@ type File struct {
 	Edges     []graph.Edge `json:"edges"`
 	Keys      []Key        `json:"keys"`
 	Logins    []Login      `json:"logins"`
+	EC2       *EC2Host     `json:"ec2,omitempty"`
+}
+
+// EC2Host says that a host is an EC2 instance, as found in its own files.
+type EC2Host struct {
+	Instance string `json:"instance"`           // such as i-0abc1234def567890
+	Source   string `json:"source"`             // the file the ID was read from
+	From     string `json:"from"`               // the node whose holders can reach the metadata service
+	Firewall string `json:"firewall,omitempty"` // a saved firewall rule file that mentions 169.254.169.254
 }
 
 // Key is a private key file on the host. Only its path and fingerprint are
@@ -51,6 +61,12 @@ func Write(w io.Writer, f File) error {
 	if f.Warnings == nil {
 		f.Warnings = []string{}
 	}
+	if f.Keys == nil {
+		f.Keys = []Key{}
+	}
+	if f.Logins == nil {
+		f.Logins = []Login{}
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(f)
@@ -73,6 +89,12 @@ func Load(paths []string) (*graph.Graph, []string, error) {
 	}
 	var keys []hostKey
 	logins := map[string][]hostLogin{} // fingerprint -> lines that accept it
+	type onEC2 struct {
+		host string
+		EC2Host
+	}
+	var ec2Hosts []onEC2
+	instances := map[string]string{} // instance ID -> its node in an AWS scan
 	for _, p := range paths {
 		f, err := read(p)
 		if err != nil {
@@ -93,6 +115,16 @@ func Load(paths []string) (*graph.Graph, []string, error) {
 				continue
 			}
 			own[g.AddNode(n.Kind, n.Host, n.Label)] = true
+			if n.Kind == graph.EC2 {
+				instances[n.Label] = n.ID
+			}
+		}
+		if f.EC2 != nil {
+			if own[f.EC2.From] && f.EC2.Instance != "" {
+				ec2Hosts = append(ec2Hosts, onEC2{f.Host, *f.EC2})
+			} else {
+				warnings = append(warnings, fmt.Sprintf("%s: skipped a malformed ec2 entry", p))
+			}
 		}
 		for _, e := range f.Edges {
 			if !own[e.From] || !own[e.To] { // a file may only describe its own host
@@ -129,7 +161,31 @@ func Load(paths []string) (*graph.Graph, []string, error) {
 			}
 		}
 	}
+	for _, h := range ec2Hosts {
+		to, ok := instances[h.Instance]
+		if !ok {
+			warnings = append(warnings, fmt.Sprintf("%s: is EC2 instance %s, which no loaded AWS scan lists with a role", h.host, h.Instance))
+			continue
+		}
+		if err := g.AddEdge(instanceEdge(h.host, h.EC2Host, to)); err != nil {
+			warnings = append(warnings, fmt.Sprintf("linking %s to its instance: skipped %v", h.host, err))
+		}
+	}
 	return g, warnings, nil
+}
+
+// instanceEdge says that a host is an EC2 instance, so whoever holds h.From
+// on it can ask the metadata service for the instance role's credentials.
+func instanceEdge(host string, h EC2Host, to string) graph.Edge {
+	why := "any process on " + host + " can ask the metadata service at 169.254.169.254 for the role credentials of " +
+		h.Instance + " (its ID is in " + h.Source + ")"
+	e := graph.Edge{From: h.From, To: to, Type: "OnInstance", Cost: 0, Possible: h.Firewall != "", Why: why,
+		Fix: "Let only the users that need it reach 169.254.169.254 on " + host + ", for example with an iptables owner rule"}
+	if e.Possible {
+		e.Why += "; " + h.Firewall + " mentions that address, so a firewall rule may block it"
+		e.Cost += 10 // the same costs as collect: costPossible
+	}
+	return e
 }
 
 // linkEdge says that a key on one host logs in to an account on another. It

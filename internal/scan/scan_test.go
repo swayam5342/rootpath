@@ -106,6 +106,54 @@ func TestLinkHostsBySSHKey(t *testing.T) {
 	}
 }
 
+// web-01 is instance i-1; an AWS scan says i-1 runs as role web, which is admin.
+func TestLinkHostToInstance(t *testing.T) {
+	const acct = "111111111111"
+	aws := graph.New()
+	inst, role, admin := aws.AddNode(graph.EC2, acct, "i-1"), aws.AddNode(graph.IAMRole, acct, "web"), aws.AddNode(graph.AWSAdmin, acct, "admin")
+	for _, e := range []graph.Edge{{From: inst, To: role, Type: "HasRole", Cost: 1}, {From: role, To: admin, Type: "IsAdmin"}} {
+		if err := aws.AddEdge(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name, instance, firewall string
+		cost                     int
+		warn                     bool
+	}{
+		{"linked", "i-1", "", 1, false},
+		{"firewall rule", "i-1", "/etc/iptables/rules.v4", 11, false},
+		{"instance not in the AWS scan", "i-2", "", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			web := graph.New()
+			dev, all := web.AddNode(graph.User, "web-01", "dev"), web.AddNode(graph.Group, "web-01", "(everyone)")
+			if err := web.AddEdge(graph.Edge{From: dev, To: all, Type: "MemberOf"}); err != nil {
+				t.Fatal(err)
+			}
+			a := saveFile(t, dir, File{Host: "web-01", Nodes: web.Nodes(), Edges: web.Edges(),
+				EC2: &EC2Host{Instance: tt.instance, Source: "/var/lib/cloud/data/instance-id", From: all, Firewall: tt.firewall}})
+			b := saveFile(t, dir, File{Host: acct, Nodes: aws.Nodes(), Edges: aws.Edges()})
+			g, warnings, err := Load([]string{a, b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, cost, ok := g.ShortestPath(dev, admin)
+			if tt.warn {
+				if ok || len(warnings) != 1 || !strings.Contains(warnings[0], "i-2") {
+					t.Fatalf("ok=%v warnings=%v", ok, warnings)
+				}
+				return
+			}
+			if !ok || cost != tt.cost || len(path) != 4 || path[1].Type != "OnInstance" || len(warnings) != 0 {
+				t.Fatalf("ok=%v cost=%d path=%v warnings=%v", ok, cost, path, warnings)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsBadInput(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -120,8 +168,8 @@ func TestLoadRejectsBadInput(t *testing.T) {
 	for name, body := range map[string]string{
 		"garbage":       "not json",
 		"wrong version": `{"version": 99, "host": "x"}`,
-		"old version":   `{"version": 1, "host": "x"}`, // has no keys, so it could not link hosts
-		"no host":       `{"version": 2}`,
+		"old version":   `{"version": 2, "host": "x"}`, // has no ec2 entry, so it could not link to AWS
+		"no host":       `{"version": 3}`,
 	} {
 		if _, _, err := Load([]string{write(name+".json", body)}); err == nil {
 			t.Errorf("%s: loaded without error", name)
@@ -129,15 +177,16 @@ func TestLoadRejectsBadInput(t *testing.T) {
 	}
 
 	tests := []struct{ name, body string }{
-		{"duplicate host", `{"version":2,"host":"web-01","nodes":[],"edges":[]}`},
-		{"spoofed node id", `{"version":2,"host":"evil","nodes":[{"id":"user:web-01/root","kind":"user","host":"evil","label":"x"}]}`},
-		{"unknown kind", `{"version":2,"host":"evil","nodes":[{"id":"planet:evil/x","kind":"planet","host":"evil","label":"x"}]}`},
-		{"edge into another host", `{"version":2,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"}],
+		{"duplicate host", `{"version":3,"host":"web-01","nodes":[],"edges":[]}`},
+		{"spoofed node id", `{"version":3,"host":"evil","nodes":[{"id":"user:web-01/root","kind":"user","host":"evil","label":"x"}]}`},
+		{"unknown kind", `{"version":3,"host":"evil","nodes":[{"id":"planet:evil/x","kind":"planet","host":"evil","label":"x"}]}`},
+		{"edge into another host", `{"version":3,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"}],
 			"edges":[{"from":"user:evil/a","to":"user:web-01/root","type":"X","cost":0}]}`},
-		{"negative cost", `{"version":2,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"},
+		{"negative cost", `{"version":3,"host":"evil","nodes":[{"id":"user:evil/a","kind":"user","host":"evil","label":"a"},
 			{"id":"user:evil/b","kind":"user","host":"evil","label":"b"}],"edges":[{"from":"user:evil/a","to":"user:evil/b","cost":-1}]}`},
-		{"key with no file node", `{"version":2,"host":"evil","keys":[{"path":"/k","fingerprint":"SHA256:x"}]}`},
-		{"login for another host's account", `{"version":2,"host":"evil","logins":[{"user":"root","fingerprint":"SHA256:x"}]}`},
+		{"key with no file node", `{"version":3,"host":"evil","keys":[{"path":"/k","fingerprint":"SHA256:x"}]}`},
+		{"login for another host's account", `{"version":3,"host":"evil","logins":[{"user":"root","fingerprint":"SHA256:x"}]}`},
+		{"ec2 entry from another host's node", `{"version":3,"host":"evil","ec2":{"instance":"i-1","from":"group:web-01/(everyone)"}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

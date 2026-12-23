@@ -38,3 +38,4 @@ jobs:
           ./rootpath collect -root testdata/lab -host web-01 > web-01.json
           ./rootpath collect -root testdata/lab-db -host db-01 > db-01.json
           ./rootpath analyze -from web-01/intern web-01.json db-01.json
+          ./rootpath analyze -from web-01/intern web-01.json testdata/aws-lab.json

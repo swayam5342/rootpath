@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/swayam5342/rootpath/internal/graph"
 	"github.com/swayam5342/rootpath/internal/scan"
@@ -45,8 +46,9 @@ type Host struct {
 	Root     string
 	G        *graph.Graph
 	Warnings []string
-	Keys     []scan.Key   // private keys found, for linking hosts in analyze
-	Logins   []scan.Login // authorized_keys lines, for the same
+	Keys     []scan.Key    // private keys found, for linking hosts in analyze
+	Logins   []scan.Login  // authorized_keys lines, for the same
+	EC2      *scan.EC2Host // set when the host is an EC2 instance
 
 	users  []account
 	groups []group
@@ -78,7 +80,14 @@ func (h *Host) Run() error {
 			h.warn("%s check incomplete: %v", c.Name, err)
 		}
 	}
+	h.readEC2()
 	return nil
+}
+
+// ScanFile is what rootpath collect writes for this host.
+func (h *Host) ScanFile(at time.Time) scan.File {
+	return scan.File{Host: h.Name, Collected: at, Warnings: h.Warnings, Nodes: h.G.Nodes(), Edges: h.G.Edges(),
+		Keys: h.Keys, Logins: h.Logins, EC2: h.EC2}
 }
 
 // UserNames lists every account in /etc/passwd order.

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/swayam5342/rootpath/internal/graph"
 	"github.com/swayam5342/rootpath/internal/scan"
@@ -135,6 +136,24 @@ func TestLabDemo(t *testing.T) {
 	}
 }
 
+// TestLabReachesAWS pins the README's AWS demo: web-01 is instance
+// i-0abc1234def567890, whose role may assume deploy, which is AWS admin.
+func TestLabReachesAWS(t *testing.T) {
+	h := &Host{Name: "web-01", Root: copyLab(t, "lab"), G: graph.New()}
+	must(t, h.Run())
+	var buf bytes.Buffer
+	must(t, scan.Write(&buf, h.ScanFile(time.Unix(0, 0))))
+	web := filepath.Join(t.TempDir(), "web-01.json")
+	must(t, os.WriteFile(web, buf.Bytes(), 0o644))
+	g, warnings, err := scan.Load([]string{web, filepath.Join("..", "..", "testdata", "aws-lab.json")})
+	must(t, err)
+	admin := graph.ID(graph.AWSAdmin, "111111111111", "admin")
+	path, cost, ok := g.CheapestPath(h.userID("intern"), g.Roots())
+	if !ok || cost != 2 || len(path) != 5 || path[len(path)-1].To != admin || path[1].Type != "OnInstance" {
+		t.Fatalf("ok=%v cost=%d path=%v warnings=%v", ok, cost, path, warnings)
+	}
+}
+
 // TestLabLinksHosts pins the README's many-host demo: dev's key on web-01,
 // which anyone can read, opens deploy on db-01, who may sudo anything.
 func TestLabLinksHosts(t *testing.T) {
@@ -144,7 +163,7 @@ func TestLabLinksHosts(t *testing.T) {
 		h := &Host{Name: lab.host, Root: copyLab(t, lab.name), G: graph.New()}
 		must(t, h.Run())
 		var buf bytes.Buffer
-		must(t, scan.Write(&buf, scan.File{Host: h.Name, Warnings: h.Warnings, Nodes: h.G.Nodes(), Edges: h.G.Edges(), Keys: h.Keys, Logins: h.Logins}))
+		must(t, scan.Write(&buf, h.ScanFile(time.Unix(0, 0))))
 		p := filepath.Join(dir, lab.host+".json")
 		must(t, os.WriteFile(p, buf.Bytes(), 0o644))
 		files = append(files, p)

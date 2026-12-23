@@ -1,0 +1,65 @@
+{
+  "version": 3,
+  "host": "111111111111",
+  "collected": "2026-01-01T00:00:00Z",
+  "warnings": [],
+  "nodes": [
+    {
+      "id": "aws-admin:111111111111/admin",
+      "kind": "aws-admin",
+      "host": "111111111111",
+      "label": "admin"
+    },
+    {
+      "id": "ec2:111111111111/i-0abc1234def567890",
+      "kind": "ec2",
+      "host": "111111111111",
+      "label": "i-0abc1234def567890"
+    },
+    {
+      "id": "iam-role:111111111111/deploy",
+      "kind": "iam-role",
+      "host": "111111111111",
+      "label": "deploy"
+    },
+    {
+      "id": "iam-role:111111111111/web-app",
+      "kind": "iam-role",
+      "host": "111111111111",
+      "label": "web-app"
+    }
+  ],
+  "edges": [
+    {
+      "from": "ec2:111111111111/i-0abc1234def567890",
+      "to": "iam-role:111111111111/web-app",
+      "type": "HasRole",
+      "cost": 1,
+      "possible": false,
+      "why": "the instance metadata service gives role credentials to code on i-0abc1234def567890 (web-01)",
+      "fix": "Give i-0abc1234def567890 a role with only the access it needs",
+      "technique": "T1552.005"
+    },
+    {
+      "from": "iam-role:111111111111/deploy",
+      "to": "aws-admin:111111111111/admin",
+      "type": "IsAdmin",
+      "cost": 0,
+      "possible": false,
+      "why": "managed policy AdministratorAccess attached to role deploy allows every action on every resource",
+      "fix": "Replace managed policy AdministratorAccess attached to role deploy with a policy that allows only what deploy needs"
+    },
+    {
+      "from": "iam-role:111111111111/web-app",
+      "to": "iam-role:111111111111/deploy",
+      "type": "CanAssume",
+      "cost": 1,
+      "possible": false,
+      "why": "the trust policy of deploy trusts account 111111111111, and inline policy deploy-access of role web-app allows sts:AssumeRole on it",
+      "fix": "Remove sts:AssumeRole on deploy from inline policy deploy-access of role web-app",
+      "technique": "T1078.004"
+    }
+  ],
+  "keys": [],
+  "logins": []
+}

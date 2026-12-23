@@ -61,6 +61,18 @@ managed `SecurityAudit` policy allows all of them. It finds:
 Conditions, permissions boundaries and Deny statements that may block a step make it "possible",
 not confirmed. It reads no access keys, passwords or instance user data.
 
+Load a host's scan with its account's and the host is joined to its EC2 instance: `collect` reads
+the instance ID from cloud-init's cache or the DMI asset tag, without asking the network. Any local
+user, not only root, can get the instance role's credentials from the metadata service at
+169.254.169.254, so the link starts from every account on the host. A saved firewall rule that
+mentions that address makes it "possible". `testdata/aws-lab.json` is a demo account scan, in which
+web-01's role may assume an admin role:
+
+```sh
+./rootpath collect -root testdata/lab -host web-01 > web-01.json
+./rootpath analyze -from web-01/intern web-01.json testdata/aws-lab.json   # 5 steps, cost 2, AWS admin
+```
+
 A scan file holds account names, groups, file paths and key fingerprints, never key contents.
 It is still a map of how to attack the host, so keep it private.
 
@@ -88,8 +100,10 @@ the lab, sets up what git cannot hold, and checks that every check finds its pat
 | `internal/collect/docker.go` | Docker socket and group check |
 | `internal/collect/cron.go` | Writable cron job check |
 | `internal/collect/ssh.go` | Readable SSH private key check |
+| `internal/collect/ec2.go` | Finds the host's EC2 instance ID, for linking to AWS |
 | `testdata/lab` | Demo host with a case for every check |
 | `testdata/lab-db` | Second demo host, reached from the first by an SSH key |
+| `testdata/aws-lab.json` | Demo AWS account scan, made by a test from `internal/cloud` |
 | `.github/workflows/ci.yml` | gofmt, vet, tests and the demo on every push |
 
 To add a check, write a `func(*Host) error` and add it to `Checks`.
@@ -114,6 +128,8 @@ To add a check, write a `func(*Host) error` and add it to `Checks`.
 - AWS: one account at a time. Roles trusted by other accounts, federated (SAML, OIDC) principals
   and `NotPrincipal` print a warning and are not modelled. Service control policies and
   resource policies are not read, permissions boundaries are not evaluated, and policy variables
-  such as `${aws:username}` are compared as plain text. Linux hosts are not linked to their EC2
-  instance yet, and escalation through IAM permissions such as `iam:PassRole` is not modelled yet.
+  such as `${aws:username}` are compared as plain text. Escalation through IAM permissions such as
+  `iam:PassRole` is not modelled yet.
+- A host is linked to its instance by the ID in its own files. Live firewall rules are not read,
+  only rules saved in `/etc/iptables/rules.v4`, `/etc/sysconfig/iptables` and `/etc/nftables.conf`.
 - "Confirmed" means the configuration allows it. The tool does not try it.
