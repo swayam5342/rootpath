@@ -27,6 +27,7 @@ It works without sudo, but it then cannot read sudoers and will warn you.
 | `internal/collect/collect.go` | Accounts, groups, the list of checks, edge costs |
 | `internal/collect/sudo.go` | Sudo check |
 | `internal/collect/suid.go` | SUID check |
+| `internal/collect/docker.go` | Docker socket and group check |
 
 To add a check, write a `func(*Host) error` and add it to `Checks`.
 

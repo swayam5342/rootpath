@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,6 +24,11 @@ admins:x:2000:ops
 
 // newHost builds a fake filesystem, so tests never touch the real one.
 func newHost(t *testing.T, sudoers string) *Host {
+	t.Helper()
+	return newHostWith(t, groups, sudoers)
+}
+
+func newHostWith(t *testing.T, groups, sudoers string) *Host {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "etc"), 0o755); err != nil {
@@ -130,6 +136,84 @@ func TestSUID(t *testing.T) {
 			_, cost, ok := h.toRoot(tt.user)
 			if ok != tt.reach || cost != tt.cost {
 				t.Fatalf("reach=%v cost=%d, want %v %d", ok, cost, tt.reach, tt.cost)
+			}
+		})
+	}
+}
+
+const dockerGroups = groups + "docker:x:999:dev\n"
+
+// The socket's group decides who gets in, whatever that group is called.
+func TestDockerSocketModes(t *testing.T) {
+	sock := os.ModeSocket
+	tests := []struct {
+		name  string
+		mode  os.FileMode
+		gid   int
+		user  string
+		reach bool
+		cost  int
+	}{
+		{"group writable, member", sock | 0o660, 2000, "ops", true, costEasy},
+		{"group writable, outsider", sock | 0o660, 2000, "guest", false, 0},
+		{"world writable", sock | 0o666, 0, "guest", true, costEasy},
+		{"root only", sock | 0o600, 2000, "ops", false, 0},
+		{"unknown group", sock | 0o660, 4242, "ops", false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHost(t, "")
+			h.addDocker("/run/docker.sock", tt.mode, tt.gid, true)
+			_, cost, ok := h.toRoot(tt.user)
+			if ok != tt.reach || cost != tt.cost {
+				t.Fatalf("reach=%v cost=%d, want %v %d", ok, cost, tt.reach, tt.cost)
+			}
+		})
+	}
+}
+
+func TestDockerGroupWithoutSocket(t *testing.T) {
+	h := newHostWith(t, dockerGroups, "") // the fake root has no /run/docker.sock
+	if _, cost, ok := h.toRoot("dev"); !ok || cost != costEasy+costPossible {
+		t.Fatalf("dev: reach=%v cost=%d, want Possible edge", ok, cost)
+	}
+	if _, _, ok := h.toRoot("guest"); ok {
+		t.Fatal("guest is not in docker and must not reach root")
+	}
+}
+
+// A real socket on disk is the evidence: once found, it decides alone.
+func TestDockerSocketOnDisk(t *testing.T) {
+	tests := []struct {
+		name  string
+		perm  os.FileMode
+		user  string
+		reach bool
+	}{
+		{"world writable", 0o666, "guest", true},
+		{"root only beats group name", 0o600, "dev", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := newHostWith(t, dockerGroups, "").Root
+			path := filepath.Join(root, "run", "docker.sock")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			l, err := net.Listen("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if err := os.Chmod(path, tt.perm); err != nil {
+				t.Fatal(err)
+			}
+			h := &Host{Name: "web-01", Root: root, G: graph.New()}
+			if err := h.Run(); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, ok := h.toRoot(tt.user); ok != tt.reach {
+				t.Fatalf("reach=%v, want %v; warnings %v", ok, tt.reach, h.Warnings)
 			}
 		})
 	}

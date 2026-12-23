@@ -58,7 +58,8 @@ type Check struct {
 var Checks = []Check{
 	{"sudo", checkSudo},
 	{"suid", checkSUID},
-	// TODO: writable cron jobs, docker group, readable SSH keys
+	{"docker", checkDocker},
+	// TODO: writable cron jobs, readable SSH keys
 }
 
 // Run loads accounts and then runs every check. A failed check becomes a
