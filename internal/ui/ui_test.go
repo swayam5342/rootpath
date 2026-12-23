@@ -16,7 +16,7 @@ func testGraph(t *testing.T) *graph.Graph {
 	g := graph.New()
 	dev, ops, root := g.AddNode(graph.User, "h", "dev"), g.AddNode(graph.User, "h", "ops"), g.AddNode(graph.User, "h", "root")
 	g.AddNode(graph.User, "h", "guest")
-	for _, e := range []graph.Edge{{From: dev, To: ops, Type: "CanSudo", Cost: 1}, {From: ops, To: root, Type: "CanSudo", Cost: 1}} {
+	for _, e := range []graph.Edge{{From: dev, To: ops, Type: "CanSudo", Cost: 1}, {From: ops, To: root, Type: "CanSudo", Cost: 1, Fix: "tighten sudo"}} {
 		if err := g.AddEdge(e); err != nil {
 			t.Fatal(err)
 		}
@@ -62,6 +62,12 @@ func TestAPI(t *testing.T) {
 	var routes []route
 	if err := json.Unmarshal(rec.Body.Bytes(), &routes); err != nil || len(routes) != 2 || routes[0].From != "user:h/ops" {
 		t.Fatalf("routes, cheapest first: %s", rec.Body)
+	}
+
+	rec = get(t, h, "GET", "/api/fixes", "localhost")
+	var cuts []graph.Cut
+	if err := json.Unmarshal(rec.Body.Bytes(), &cuts); err != nil || len(cuts) != 1 || cuts[0].Edge.Fix != "tighten sudo" || len(cuts[0].Accounts) != 2 {
+		t.Fatalf("fixes: only ops -> root has a fix, and it cuts off dev and ops: %s", rec.Body)
 	}
 }
 

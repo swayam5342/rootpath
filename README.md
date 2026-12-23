@@ -91,8 +91,8 @@ web-01's role may assume an admin role:
 A scan file holds account names, groups, file paths and key fingerprints, never key contents.
 It is still a map of how to attack the host, so keep it private.
 
-The explorer draws the graph, lists every account that reaches root, and shows a route step by
-step with its ATT&CK technique and a fix. It listens only on loopback and answers only requests
+The explorer draws the graph, lists every account that reaches root and the best fixes, and shows
+a route step by step with its ATT&CK technique and a fix. It listens only on loopback and answers only requests
 addressed to `localhost` or `127.0.0.1`.
 
 The demo host in `testdata/lab` has a case for every check. Git cannot store SUID bits,

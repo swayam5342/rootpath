@@ -156,6 +156,9 @@ input::placeholder { color: #66718a; }
 }
 .reach button:hover, .reach button[aria-pressed="true"] { background: var(--raise); }
 .reach .cost { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fixes button { flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.fixes .cost { white-space: normal; }
+.tag.best { color: var(--route); border-color: var(--route); }
 
 .kind-line { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

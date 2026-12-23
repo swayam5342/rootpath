@@ -40,16 +40,20 @@ func Handler(g *graph.Graph, warnings []string) http.Handler {
 	mux.HandleFunc("GET /api/routes", func(w http.ResponseWriter, r *http.Request) {
 		routes := []route{}
 		roots := g.Roots()
-		for _, n := range g.Nodes() {
-			if !n.Account() || n.Target() {
-				continue
-			}
-			if path, cost, ok := g.CheapestPath(n.ID, roots); ok {
-				routes = append(routes, route{n.ID, cost, path})
+		for _, id := range starts(g) {
+			if path, cost, ok := g.CheapestPath(id, roots); ok {
+				routes = append(routes, route{id, cost, path})
 			}
 		}
 		sort.SliceStable(routes, func(i, j int) bool { return routes[i].Cost < routes[j].Cost })
 		writeJSON(w, http.StatusOK, routes)
+	})
+	mux.HandleFunc("GET /api/fixes", func(w http.ResponseWriter, r *http.Request) {
+		cuts := g.BestFixes(starts(g))
+		if cuts == nil {
+			cuts = []graph.Cut{}
+		}
+		writeJSON(w, http.StatusOK, cuts)
 	})
 	mux.HandleFunc("GET /api/path", func(w http.ResponseWriter, r *http.Request) {
 		to := g.Roots()
@@ -64,6 +68,17 @@ func Handler(g *graph.Graph, warnings []string) http.Handler {
 		writeJSON(w, http.StatusOK, route{path[0].From, cost, path})
 	})
 	return guard(mux)
+}
+
+// starts lists every account that is not itself a target.
+func starts(g *graph.Graph) []string {
+	var ids []string
+	for _, n := range g.Nodes() {
+		if n.Account() && !n.Target() {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
 }
 
 // guard keeps the explorer local. Checking the Host header stops another

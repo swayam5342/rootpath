@@ -389,7 +389,8 @@ function focusNode(n) {
   S.dirty = true;
 }
 
-function setRoute(path, cost) {
+// cut, when given, is the step a best fix removes; it is marked in the list.
+function setRoute(path, cost, cut) {
   S.route = path;
   S.routeKeys = new Set(path.map((e) => `${e.from}|${e.to}`));
   S.routeNodes = new Set(path.flatMap((e) => [e.from, e.to]));
@@ -399,11 +400,13 @@ function setRoute(path, cost) {
   const steps = el("ol", { class: "steps" });
   for (const e of path) {
     const a = S.byId.get(e.from), b = S.byId.get(e.to);
+    const isCut = cut && e.from === cut.from && e.to === cut.to && e.type === cut.type;
     steps.append(el("li", { class: e.possible ? "step possible" : "step" },
       el("p", { class: "step-head" }, el("strong", {}, name(a)), " can get ", el("strong", {}, name(b))),
       el("div", { class: "tags" },
         el("span", { class: "tag" }, e.type), statusTag(e),
-        e.technique ? el("span", { class: "tag", title: "MITRE ATT&CK technique" }, e.technique) : null),
+        e.technique ? el("span", { class: "tag", title: "MITRE ATT&CK technique" }, e.technique) : null,
+        isCut ? el("span", { class: "tag best" }, "Best fix breaks this step") : null),
       el("p", { class: "why" }, e.why),
       e.fix ? el("p", { class: "fix" }, `Fix: ${e.fix}`) : null,
     ));
@@ -557,6 +560,34 @@ document.addEventListener("keydown", (ev) => {
   else select(null);
 });
 new ResizeObserver(resize).observe(canvas);
+function fillFixes(cuts, routes) {
+  const list = $("fixes");
+  list.replaceChildren();
+  if (!cuts.length) {
+    list.append(el("li", { class: "muted" }, routes.length
+      ? "None. Every account that reaches root has another route, so no single change cuts it off."
+      : "No account reaches root, so there is nothing to fix."));
+    return;
+  }
+  // The cut edge lies on every route of its accounts, so on the first one's cheapest route too.
+  const byFrom = new Map(routes.map((r) => [r.from, r]));
+  const max = 10;
+  for (const c of cuts.slice(0, max)) {
+    const r = byFrom.get(c.accounts[0]);
+    const who = c.accounts.map((id) => name(S.byId.get(id))).join(", ");
+    list.append(el("li", {}, el("button", {
+      type: "button", "aria-pressed": "false",
+      onclick: (ev) => {
+        const b = ev.currentTarget;
+        $("from").value = name(S.byId.get(r.from));
+        $("to").value = "";
+        setRoute(r.path, r.cost, c.edge);
+        b.setAttribute("aria-pressed", "true");
+      },
+    }, el("span", {}, c.edge.fix), el("span", { class: "cost" }, `Cuts off ${c.accounts.length}: ${who}`))));
+  }
+  if (cuts.length > max) list.append(el("li", { class: "muted" }, `${cuts.length - max} more not shown`));
+}
 
 // Draw only when something changed; draw() returns true while a route is still being drawn.
 function frame(now) {
@@ -568,9 +599,9 @@ function frame(now) {
 // ---------- start ----------
 
 async function start() {
-  let data, routes;
+  let data, routes, fixes;
   try {
-    [data, routes] = await Promise.all([getJSON("api/graph"), getJSON("api/routes")]);
+    [data, routes, fixes] = await Promise.all([getJSON("api/graph"), getJSON("api/routes"), getJSON("api/fixes")]);
   } catch (err) {
     $("summary").textContent = `Could not load the scan: ${err.message}. Is rootpath ui still running?`;
     return;
@@ -590,6 +621,7 @@ async function start() {
     $("warning-list").replaceChildren(...data.warnings.map((w) => el("li", {}, w)));
   }
   fillReach(routes);
+  fillFixes(fixes, routes);
 
   resize();
   for (let i = 0; i < 400 && S.alpha > 0.01; i++) tick(); // settle before the first paint
